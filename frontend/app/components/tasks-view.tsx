@@ -15,8 +15,12 @@ import type {
   User,
   UserCandidate,
 } from "../types";
+import {
+  IconBell, IconFilter, IconCircleCheck, IconFlag3, IconFolder, IconUsers, IconCheck, IconX,
+} from "@tabler/icons-react";
+import { EntryDialog, useEntryChange } from "./entry-dialog";
+import { pinyinMatch } from "../pinyin";
 import { AvatarImage } from "./avatar";
-import { IconBell, IconFilter, IconCircleCheck } from "@tabler/icons-react";
 import { TaskRow } from "./task-register";
 import { Plus, Search } from "./icons";
 import { EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
@@ -42,9 +46,11 @@ function shanghaiWeekWindow() {
   const format = (value: Date) =>
     `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
   const weekday = shanghaiNow.getDay() || 7;
+  const tomorrow = new Date(shanghaiNow);
+  tomorrow.setDate(shanghaiNow.getDate() + 1);
   const sunday = new Date(shanghaiNow);
   sunday.setDate(shanghaiNow.getDate() + (7 - weekday));
-  return { today: format(shanghaiNow), weekEnd: format(sunday) };
+  return { today: format(shanghaiNow), tomorrow: format(tomorrow), weekEnd: format(sunday) };
 }
 
 function taskTimeBucket(
@@ -842,6 +848,100 @@ export function TasksView({
   );
 }
 
+function TaskDetails({ users, task, ownerId }: {
+  users: UserCandidate[];
+  task?: Task;
+  ownerId: string;
+}) {
+  const [query, setQuery] = useState("");
+  const [due, setDue] = useState(task?.due_date ?? "");
+  const { today, tomorrow } = shanghaiWeekWindow();
+  const [ids, setIds] = useState(() => task
+    ? users.filter((user) => task.collaborator_ids.includes(user.id)).map((user) => user.id)
+    : []);
+  const changed = useEntryChange();
+  const selected = users.filter((user) => user.id !== ownerId && ids.includes(user.id));
+  const matches = users.filter((user) => user.id !== ownerId && pinyinMatch(user.display_name, query));
+
+  function toggle(id: string) {
+    changed();
+    setIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
+
+  return (
+    <>
+      <div className="field">
+        <span className="entry-deadline">
+          <label htmlFor="task-due">截止日期</label>
+          {[["今天", today], ["明天", tomorrow]].map(([label, date]) => (
+            <button
+              type="button"
+              key={label}
+              aria-pressed={due === date}
+              onClick={() => {
+                setDue(due === date ? "" : date);
+                changed();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
+        <input id="task-due" name="due_date" type="date" value={due} onChange={(event) => setDue(event.target.value)} />
+      </div>
+      <div className={task ? "field" : "field field-span-two"}>
+        <span>优先级</span>
+        <div className="entry-switch priority-switch" role="radiogroup" aria-label="优先级">
+          {(["紧急", "正常", "较低"] as const).map((label, index) => (
+            <label key={label}>
+              <input type="radio" name="priority" value={`p${index}`} defaultChecked={(task?.priority ?? "p1") === `p${index}`} />
+              <IconFlag3 size={16} />P{index} {label}
+            </label>
+          ))}
+        </div>
+      </div>
+      <label className="field field-span-two">
+        <span>任务说明</span>
+        <textarea name="description" rows={2} defaultValue={task?.description ?? ""} placeholder="交付范围、验收标准或相关链接" />
+      </label>
+      <section className="entry-members field-span-two" aria-label="协作成员">
+        <div className="entry-member-head">
+          <strong>协作成员 <small aria-live="polite">{selected.length} 人</small></strong>
+          <input type="search" aria-label="搜索协作成员" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="按姓名或拼音搜索" />
+        </div>
+        {selected.length > 0 && (
+          <div className="entry-chosen">
+            {selected.map((user) => (
+              <span key={user.id}>
+                <input type="hidden" name="collaborator_ids" value={user.id} />
+                <button type="button" aria-label={`移除${user.display_name}`} onClick={() => toggle(user.id)}>
+                  {user.display_name}<IconX size={13} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="entry-people">
+          {matches.map((user) => (
+            <button
+              key={user.id}
+              type="button"
+              title={user.display_name}
+              aria-pressed={ids.includes(user.id)}
+              onClick={() => toggle(user.id)}
+            >
+              <AvatarImage avatarKey={user.avatar_key} displayName={user.display_name} decorative />
+              <span>{user.display_name}</span>
+              {ids.includes(user.id) && <IconCheck size={15} />}
+            </button>
+          ))}
+          {!matches.length && <small>{query ? "没有匹配的成员" : "暂无其他成员"}</small>}
+        </div>
+      </section>
+    </>
+  );
+}
+
 function TaskCreateModal({
   projects,
   departmentWorks,
@@ -857,7 +957,10 @@ function TaskCreateModal({
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const [sourceKind, setSourceKind] = useState<"project" | "work">("project");
+  const [ownerId, setOwnerId] = useState("");
+  const [sourceKind, setSourceKind] = useState<"project" | "work">(
+    !projects.length && departmentWorks.length ? "work" : "project",
+  );
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -892,135 +995,88 @@ function TaskCreateModal({
   }
 
   return (
-    <Modal
-      title={parent ? "创建子任务" : "创建可执行任务"}
-      eyebrow="NEW TASK"
+    <EntryDialog
+      kind="task"
+      title={parent ? "创建子任务" : "创建任务"}
+      action={parent ? "创建子任务" : "创建任务"}
+      pending={submitting}
+      error={error}
       onClose={onClose}
-      wide
+      onSubmit={submit}
     >
-      <form className="modal-form" onSubmit={submit}>
-        <div className="form-grid">
-          <label className="field field-span-two">
-            <span>任务标题 *</span>
-            <input name="title" placeholder="清晰描述需要完成的事项" required autoFocus />
-          </label>
-          {parent ? (
-            <div className="field-span-two">
-              <InlineNotice>
-                父任务：{parent.title}（子任务自动继承父任务来源，层级最多三级）
-              </InlineNotice>
-            </div>
-          ) : (
-            <>
-              <div className="field field-span-two">
-                <span>来源类型 *</span>
-                <div className="segmented-filter">
-                  <button
-                    type="button"
-                    className={sourceKind === "project" ? "active" : ""}
-                    onClick={() => setSourceKind("project")}
-                  >
-                    项目
-                  </button>
-                  <button
-                    type="button"
-                    className={sourceKind === "work" ? "active" : ""}
-                    onClick={() => setSourceKind("work")}
-                  >
-                    部门工作
-                  </button>
-                </div>
+      <div className="form-grid">
+        <label className="field field-span-two">
+          <span>任务标题 *</span>
+          <input name="title" placeholder="例如，完成客户评审稿并发给交付组" required autoFocus />
+        </label>
+        {parent ? (
+          <div className="field-span-two">
+            <InlineNotice>
+              父任务：{parent.title}（子任务自动继承父任务来源，层级最多三级）
+            </InlineNotice>
+          </div>
+        ) : (
+          <>
+            <div className="field">
+              <span>任务来源</span>
+              <div className="entry-switch" role="radiogroup" aria-label="任务来源">
+                <label>
+                  <input type="radio" name="source" checked={sourceKind === "project"} onChange={() => setSourceKind("project")} />
+                  <IconFolder size={16} />项目
+                </label>
+                <label>
+                  <input type="radio" name="source" checked={sourceKind === "work"} onChange={() => setSourceKind("work")} />
+                  <IconUsers size={16} />部门工作
+                </label>
               </div>
-              {sourceKind === "project" ? (
-                <label className="field">
-                  <span>所属项目 *</span>
-                  <select name="project_id" required defaultValue="">
-                    <option value="" disabled>
-                      选择项目
+            </div>
+            {sourceKind === "project" ? (
+              <label className="field">
+                <span>所属项目 *</span>
+                <select key="project" name="project_id" required defaultValue="">
+                  <option value="" disabled>
+                    选择项目
+                  </option>
+                  {projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
                     </option>
-                    {projects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <label className="field">
-                  <span>所属部门工作 *</span>
-                  <select name="department_work_id" required defaultValue="">
-                    <option value="" disabled>
-                      选择部门工作
-                    </option>
-                    {departmentWorks.map((work) => (
-                      <option key={work.id} value={work.id}>
-                        {work.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </>
-          )}
-          <label className="field">
-            <span>负责人 *</span>
-            <select name="owner_id" required defaultValue="">
-              <option value="" disabled>
-                选择负责人
-              </option>
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>优先级</span>
-            <select name="priority" defaultValue="p1">
-              <option value="p0">P0 · 紧急</option>
-              <option value="p1">P1 · 正常</option>
-              <option value="p2">P2 · 较低</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>截止日期</span>
-            <input name="due_date" type="date" />
-          </label>
-          <label className="field field-span-two">
-            <span>任务说明</span>
-            <textarea name="description" rows={4} placeholder="补充范围、标准或背景" />
-          </label>
-          <fieldset className="people-options field-span-two">
-            <legend>协作成员</legend>
-            {users.map((user) => (
-              <label key={user.id}>
-                <input
-                  type="checkbox"
-                  name="collaborator_ids"
-                  value={user.id}
-                />
-                <AvatarImage
-                  avatarKey={user.avatar_key}
-                  displayName={user.display_name}
-                  decorative
-                />
-                <strong>{user.display_name}</strong>
+                  ))}
+                </select>
               </label>
+            ) : (
+              <label className="field">
+                <span>所属部门工作 *</span>
+                <select key="work" name="department_work_id" required defaultValue="">
+                  <option value="" disabled>
+                    选择部门工作
+                  </option>
+                  {departmentWorks.map((work) => (
+                    <option key={work.id} value={work.id}>
+                      {work.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </>
+        )}
+        <label className="field">
+          <span>负责人 *</span>
+          <select name="owner_id" required value={ownerId} onChange={(event) => setOwnerId(event.target.value)}>
+            <option value="" disabled>
+              选择负责人
+            </option>
+            {users.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.display_name}
+              </option>
             ))}
-          </fieldset>
-        </div>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在创建…" : "创建任务"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+          </select>
+        </label>
+        <TaskDetails users={users} ownerId={ownerId} />
+      </div>
+    </EntryDialog>
   );
 }
 
@@ -1111,44 +1167,38 @@ function TaskTransitionModal({
   if (!field) return null;
 
   return (
-    <Modal
+    <EntryDialog
+      kind="task"
       title={`${field.title} · ${task.title}`}
-      eyebrow="TASK TRANSITION"
+      action={`确认${field.title}`}
+      pending={submitting}
+      error={error}
       onClose={onClose}
+      onSubmit={submit}
+      compact
     >
-      <form className="modal-form" onSubmit={submit}>
-        <label className="field">
-          <span>{field.label} *</span>
-          <textarea
-            name={field.name}
-            rows={4}
-            placeholder={field.placeholder}
-            required
-            autoFocus
+      <label className="field">
+        <span>{field.label} *</span>
+        <textarea
+          name={field.name}
+          rows={4}
+          placeholder={field.placeholder}
+          required
+          autoFocus
+        />
+      </label>
+      {target === "done" && hasIncompleteDescendants ? (
+        <label className="toggle-filter">
+          <input
+            type="checkbox"
+            checked={completeDescendants}
+            onChange={(event) => setCompleteDescendants(event.target.checked)}
           />
+          <span />
+          同步完成全部子任务
         </label>
-        {target === "done" && hasIncompleteDescendants ? (
-          <label className="toggle-filter">
-            <input
-              type="checkbox"
-              checked={completeDescendants}
-              onChange={(event) => setCompleteDescendants(event.target.checked)}
-            />
-            <span />
-            同步完成全部子任务
-          </label>
-        ) : null}
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在提交…" : `确认${field.title}`}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+      ) : null}
+    </EntryDialog>
   );
 }
 
@@ -1194,77 +1244,72 @@ function TaskProgressModal({
   }
 
   return (
-    <Modal
+    <EntryDialog
+      kind="task"
       title={`更新进度 · ${task.title}`}
-      eyebrow="TASK PROGRESS"
+      action="保存进度"
+      pending={submitting}
+      error={error}
       onClose={onClose}
+      onSubmit={submit}
+      compact
+      disabled={!enabled && !task.progress_enabled}
     >
-      <form className="modal-form" onSubmit={submit}>
-        <label className="toggle-filter">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => {
-              setEnabled(event.target.checked);
-              setError("");
-            }}
-          />
-          <span />
-          开启进度跟踪
-        </label>
-        {enabled ? (
-          <>
-            <label className="field">
-              <span>当前进度：{percent}%</span>
-              <input
-                className="progress-range"
-                type="range"
-                min="0"
-                max="100"
-                step="5"
-                value={percent}
-                onChange={(event) => {
-                  setPercent(Number(event.target.value));
-                  setError("");
-                }}
-              />
-            </label>
-            <label className="field">
-              <span>完成结果{percent === 100 ? " *" : ""}</span>
-              <textarea
-                name="result"
-                rows={3}
-                defaultValue={task.result ?? ""}
-                placeholder={
-                  percent === 100
-                    ? "进度 100% 时必填，说明交付内容或结论"
-                    : "进度达到 100% 时必填，可提前填写"
-                }
-              />
-            </label>
-            <label className="field">
-              <span>备注</span>
-              <textarea
-                name="reason"
-                rows={2}
-                placeholder="补充本次进度调整的说明（可选）"
-              />
-            </label>
-          </>
-        ) : (
-          <InlineNotice>关闭后将不再跟踪该任务进度，已记录的进度历史会保留。</InlineNotice>
-        )}
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting || (!enabled && !task.progress_enabled)}>
-            {submitting ? "正在保存…" : "保存进度"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+      <label className="toggle-filter">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => {
+            setEnabled(event.target.checked);
+            setError("");
+          }}
+        />
+        <span />
+        开启进度跟踪
+      </label>
+      <fieldset disabled={!enabled} className="entry-progress">
+          <label className="field">
+            <span>当前进度：{percent}%</span>
+            <input
+              className="progress-range"
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={percent}
+              onChange={(event) => {
+                setPercent(Number(event.target.value));
+                setError("");
+              }}
+            />
+          </label>
+          <label className="field">
+            <span>完成结果{percent === 100 ? " *" : ""}</span>
+            <textarea
+              name="result"
+              required={percent === 100}
+              rows={3}
+              defaultValue={task.result ?? ""}
+              placeholder={
+                percent === 100
+                  ? "进度 100% 时必填，说明交付内容或结论"
+                  : "进度达到 100% 时必填，可提前填写"
+              }
+            />
+          </label>
+          <label className="field">
+            <span>备注</span>
+            <textarea
+              name="reason"
+              rows={2}
+              placeholder="补充本次进度调整的说明（可选）"
+            />
+          </label>
+      </fieldset>
+      {!enabled && (
+        <InlineNotice>关闭后将不再跟踪该任务进度，已记录的进度历史会保留。</InlineNotice>
+      )}
+    </EntryDialog>
   );
 }
 
@@ -1449,75 +1494,28 @@ function TaskEditModal({
   }
 
   return (
-    <Modal title="编辑任务" eyebrow="EDIT TASK" onClose={onClose} wide>
-      <form className="modal-form" onSubmit={submit}>
-        <div className="form-grid">
-          <label className="field field-span-two">
-            <span>任务标题 *</span>
-            <input
-              name="title"
-              defaultValue={task.title}
-              required
-              autoFocus
-            />
-          </label>
-          <label className="field">
-            <span>优先级</span>
-            <select name="priority" defaultValue={task.priority}>
-              <option value="p0">P0 · 紧急</option>
-              <option value="p1">P1 · 正常</option>
-              <option value="p2">P2 · 较低</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>截止日期</span>
-            <input
-              name="due_date"
-              type="date"
-              defaultValue={task.due_date ?? ""}
-            />
-          </label>
-          <label className="field field-span-two">
-            <span>任务说明</span>
-            <textarea
-              name="description"
-              rows={4}
-              defaultValue={task.description ?? ""}
-            />
-          </label>
-          <fieldset className="people-options field-span-two">
-            <legend>协作成员</legend>
-            {users
-              .filter((user) => user.id !== task.owner_id)
-              .map((user) => (
-                <label key={user.id}>
-                  <input
-                    type="checkbox"
-                    name="collaborator_ids"
-                    value={user.id}
-                    defaultChecked={task.collaborator_ids.includes(user.id)}
-                  />
-                  <AvatarImage
-                    avatarKey={user.avatar_key}
-                    displayName={user.display_name}
-                    decorative
-                  />
-                  <strong>{user.display_name}</strong>
-                </label>
-              ))}
-          </fieldset>
-        </div>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在保存…" : "保存任务"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+    <EntryDialog
+      kind="task"
+      title="编辑任务"
+      action="保存任务"
+      pending={submitting}
+      error={error}
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <div className="form-grid">
+        <label className="field field-span-two">
+          <span>任务标题 *</span>
+          <input
+            name="title"
+            defaultValue={task.title}
+            required
+            autoFocus
+          />
+        </label>
+        <TaskDetails users={users} task={task} ownerId={task.owner_id} />
+      </div>
+    </EntryDialog>
   );
 }
 
@@ -1561,43 +1559,41 @@ function TaskReassignModal({
   }
 
   return (
-    <Modal title="转派任务" eyebrow="REASSIGN TASK" onClose={onClose}>
-      <form className="modal-form" onSubmit={submit}>
-        <label className="field">
-          <span>新负责人 *</span>
-          <select name="owner_id" required defaultValue="">
-            <option value="" disabled>
-              选择新负责人
-            </option>
-            {users
-              .filter((user) => user.id !== task.owner_id)
-              .map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.display_name}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label className="field">
-          <span>转派原因 *</span>
-          <textarea
-            name="reason"
-            rows={4}
-            placeholder="说明职责调整、工作交接或其他转派原因"
-            required
-          />
-        </label>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在转派…" : "确认转派"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+    <EntryDialog
+      kind="task"
+      title="转派任务"
+      action="确认转派"
+      pending={submitting}
+      error={error}
+      onClose={onClose}
+      onSubmit={submit}
+      compact
+    >
+      <label className="field">
+        <span>新负责人 *</span>
+        <select name="owner_id" required defaultValue="">
+          <option value="" disabled>
+            选择新负责人
+          </option>
+          {users
+            .filter((user) => user.id !== task.owner_id)
+            .map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.display_name}
+              </option>
+            ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>转派原因 *</span>
+        <textarea
+          name="reason"
+          rows={4}
+          placeholder="说明职责调整、工作交接或其他转派原因"
+          required
+        />
+      </label>
+    </EntryDialog>
   );
 }
 

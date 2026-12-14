@@ -21,7 +21,8 @@ import type {
 import { AvatarImage } from "./avatar";
 import { ArrowUpRight, Plus } from "./icons";
 import { TimeBlockPicker, formatMinute } from "./time-block-picker";
-import { EmptyState, InlineNotice, Modal } from "./ui";
+import { EntryDialog, EntryMore } from "./entry-dialog";
+import { EmptyState, InlineNotice } from "./ui";
 
 type RecordSourceType = "project" | "department_work" | "none";
 type QuickSourceType = RecordSourceType | "new_project" | "new_department_work";
@@ -623,6 +624,7 @@ function RecordEditModal({
 
   function changeSourceType(value: RecordSourceType) {
     setSourceType(value);
+    if (value === "none") return setSelectedTask("");
     const task = tasks.find((item) => item.id === selectedTask);
     if (!task) return;
     if (value === "project" && !task.project_id) setSelectedTask("");
@@ -709,141 +711,144 @@ function RecordEditModal({
   }
 
   return (
-    <Modal
+    <EntryDialog
+      kind="record"
       title={`编辑工作记录 · ${record.author_display_name}`}
-      eyebrow="EDIT WORK LOG"
+      action="保存修改"
+      pending={submitting}
+      error={error}
       onClose={onClose}
-      wide
+      onSubmit={submit}
     >
-      <form className="modal-form" onSubmit={submit}>
-        <div className="form-grid">
-          <label className="field">
-            <span>工作日期 *</span>
-            <input
-              name="work_date"
-              type="date"
-              value={workDate}
-              onChange={(event) => setWorkDate(event.target.value)}
-              required
-            />
-          </label>
-          <div className="field field-span-two">
-            <span>投入时间（圈选时间块）*</span>
-            <div className="tbp-scroll">
-              <TimeBlockPicker
-                name="time"
-                defaultBlocks={record.time_blocks ?? []}
-                occupiedBlocks={occupiedBlocks}
-                onChange={(blocks) => setPickedBlocks(blocks)}
-              />
-            </div>
-            {occupiedBlocks.length ? (
-              <small className="field-hint">
-                灰色斜纹为当天已录入的时间块（仅提示，可并行重叠圈选）。
-              </small>
-            ) : null}
-            {!pickedBlocks.length && record.minutes ? (
-              <small className="field-hint">
-                本条记录暂无工作区间，当前工时 {formatHours(record.minutes)}
-                ；圈选时间块后保存将自动补录区间与工时。
-              </small>
-            ) : null}
-          </div>
-          <fieldset className="source-options field-span-two">
-            <legend>工作来源</legend>
-            <label>
-              <input
-                type="radio"
-                name="source_type"
-                checked={sourceType === "project"}
-                onChange={() => changeSourceType("project")}
-              />
-              <span>项目</span>
-            </label>
-            {showDepartmentWorkSource ? (
-              <label>
-                <input
-                  type="radio"
-                  name="source_type"
-                  checked={sourceType === "department_work"}
-                  onChange={() => changeSourceType("department_work")}
-                />
-                <span>部门工作</span>
-              </label>
-            ) : null}
-            <label>
-              <input
-                type="radio"
-                name="source_type"
-                checked={sourceType === "none"}
-                onChange={() => changeSourceType("none")}
-              />
-              <span>暂不关联</span>
-            </label>
-          </fieldset>
-          {sourceType === "project" ? (
-            <label className="field">
-              <span>关联项目</span>
-              <select
-                name="project_id"
-                value={selectedProject}
-                onChange={(event) => changeProject(event.target.value)}
-              >
-                <option value="">请选择项目</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          {sourceType === "department_work" ? (
-            <label className="field">
-              <span>关联部门工作</span>
-              <select
-                name="department_work_id"
-                value={selectedDepartmentWork}
-                onChange={(event) => changeDepartmentWork(event.target.value)}
-              >
-                <option value="">请选择部门工作</option>
-                {selectedDepartmentWork &&
-                !departmentWorks.some(
-                  (work) => work.id === selectedDepartmentWork,
-                ) ? (
-                  <option value={selectedDepartmentWork}>
-                    {record.department_work_name ?? "当前部门工作"}
-                  </option>
-                ) : null}
-                {departmentWorks.map((work) => (
-                  <option key={work.id} value={work.id}>
-                    {work.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <CascadingTaskSelect
-            tasks={withHistoricalTask(
-              visibleTasks,
-              record.task_id,
-              record.task_title,
-            )}
-            value={selectedTask}
-            onChange={changeTask}
-            emptyLabel="不关联具体任务"
+      <div className="form-grid">
+        <label className="field field-span-two">
+          <span>工作内容 *</span>
+          <textarea
+            name="content"
+            rows={3}
+            defaultValue={record.content}
+            required
+            autoFocus
           />
-          <input type="hidden" name="task_id" value={selectedTask} />
-          <label className="field field-span-two">
-            <span>工作内容 *</span>
-            <textarea
-              name="content"
-              rows={5}
-              defaultValue={record.content}
-              required
-              autoFocus
+        </label>
+        <label className="field entry-date">
+          <span>工作日期 *</span>
+          <input
+            name="work_date"
+            type="date"
+            value={workDate}
+            onChange={(event) => setWorkDate(event.target.value)}
+            required
+          />
+        </label>
+        <div className="field field-span-two entry-time">
+          <span>投入时间{record.time_blocks?.length ? " *" : ""}</span>
+          <div className="tbp-scroll">
+            <TimeBlockPicker
+              name="time"
+              required={Boolean(record.time_blocks?.length)}
+              defaultBlocks={record.time_blocks ?? []}
+              occupiedBlocks={occupiedBlocks}
+              onChange={(blocks) => setPickedBlocks(blocks)}
             />
+          </div>
+          {occupiedBlocks.length ? (
+            <small className="field-hint">
+              斜纹表示已登记时段，仍可重叠记录。
+            </small>
+          ) : null}
+          {!pickedBlocks.length && record.minutes ? (
+            <small className="field-hint">
+              {record.time_blocks?.length ? "请重新选择工作时段" : `保留原工时 ${formatHours(record.minutes)}，选择时段后将重新计算。`}
+            </small>
+          ) : null}
+        </div>
+        <fieldset className="entry-sources field-span-two">
+          <legend>工作来源</legend>
+          <label>
+            <input
+              type="radio"
+              name="source_type"
+              checked={sourceType === "project"}
+              onChange={() => changeSourceType("project")}
+            />
+            <span>项目</span>
           </label>
+          {showDepartmentWorkSource ? (
+            <label>
+              <input
+                type="radio"
+                name="source_type"
+                checked={sourceType === "department_work"}
+                onChange={() => changeSourceType("department_work")}
+              />
+              <span>部门工作</span>
+            </label>
+          ) : null}
+          <label>
+            <input
+              type="radio"
+              name="source_type"
+              checked={sourceType === "none"}
+              onChange={() => changeSourceType("none")}
+            />
+            <span>暂不关联</span>
+          </label>
+        </fieldset>
+        {sourceType === "project" ? (
+          <label className="field">
+            <span>关联项目</span>
+            <select
+              name="project_id"
+              value={selectedProject}
+              onChange={(event) => changeProject(event.target.value)}
+            >
+              <option value="">请选择项目</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {sourceType === "department_work" ? (
+          <label className="field">
+            <span>关联部门工作</span>
+            <select
+              name="department_work_id"
+              value={selectedDepartmentWork}
+              onChange={(event) => changeDepartmentWork(event.target.value)}
+            >
+              <option value="">请选择部门工作</option>
+              {selectedDepartmentWork &&
+              !departmentWorks.some(
+                (work) => work.id === selectedDepartmentWork,
+              ) ? (
+                <option value={selectedDepartmentWork}>
+                  {record.department_work_name ?? "当前部门工作"}
+                </option>
+              ) : null}
+              {departmentWorks.map((work) => (
+                <option key={work.id} value={work.id}>
+                  {work.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <CascadingTaskSelect
+          tasks={withHistoricalTask(
+            visibleTasks,
+            record.task_id,
+            record.task_title,
+          )}
+          value={selectedTask}
+          onChange={changeTask}
+          emptyLabel="不关联具体任务"
+        />
+        <input type="hidden" name="task_id" value={selectedTask} />
+        <EntryMore title="风险与下一步行动" open={Boolean(record.risk || record.next_action)}>
           <label className="field">
             <span>风险或阻塞</span>
             <textarea name="risk" rows={3} defaultValue={record.risk ?? ""} />
@@ -856,34 +861,25 @@ function RecordEditModal({
               defaultValue={record.next_action ?? ""}
             />
           </label>
-          {delegated ? (
-            <label className="field field-span-two">
-              <span>代编辑原因 *</span>
-              <textarea
-                name="delegated_edit_reason"
-                rows={3}
-                required
-                placeholder="说明代为修改他人记录的原因"
-              />
-            </label>
-          ) : null}
-        </div>
-        {record.deliverables.length ? (
-          <InlineNotice>
-            已关联的 {record.deliverables.length} 个产出物会保留，并随来源归属同步调整。
-          </InlineNotice>
+        </EntryMore>
+        {delegated ? (
+          <label className="field field-span-two">
+            <span>代编辑原因 *</span>
+            <textarea
+              name="delegated_edit_reason"
+              rows={3}
+              required
+              placeholder="说明代为修改他人记录的原因"
+            />
+          </label>
         ) : null}
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在保存…" : "保存修改"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+      </div>
+      {record.deliverables.length ? (
+        <InlineNotice>
+          已关联的 {record.deliverables.length} 个产出物会保留，并随来源归属同步调整。
+        </InlineNotice>
+      ) : null}
+    </EntryDialog>
   );
 }
 
@@ -931,6 +927,7 @@ function QuickCreateModal({
   const [selectedProject, setSelectedProject] = useState("");
   const [selectedDepartmentWork, setSelectedDepartmentWork] = useState("");
   const [selectedTask, setSelectedTask] = useState("");
+  const [addingTask, setAddingTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [deliverableEnabled, setDeliverableEnabled] = useState(false);
   const [workDate, setWorkDate] = useState(() => localDateInputValue());
@@ -984,7 +981,7 @@ function QuickCreateModal({
   function changeSourceType(value: QuickSourceType) {
     setSourceType(value);
     setSelectedTask("");
-    if (value === "none") setDeliverableEnabled(false);
+    if (value === "none") setAddingTask(false);
   }
 
   function changeTask(value: string) {
@@ -1072,7 +1069,7 @@ function QuickCreateModal({
         department_id: departmentId || undefined,
       };
     }
-    const taskTitle = newTaskTitle.trim();
+    const taskTitle = addingTask ? newTaskTitle.trim() : "";
     if (hasSource && taskTitle) {
       const ownerId = String(form.get("new_task_owner_id") ?? "");
       if (ownerRequired && !ownerId) {
@@ -1116,281 +1113,299 @@ function QuickCreateModal({
   }
 
   return (
-    <Modal
+    <EntryDialog
+      kind="record"
       title="记录工作"
-      eyebrow="WORK LOG"
+      action="提交记录"
+      pending={submitting}
+      error={error}
       onClose={onClose}
-      wide
+      onSubmit={submit}
     >
-      <form className="modal-form" onSubmit={submit}>
-        <div className="form-grid">
-          <label className="field">
-            <span>工作日期 *</span>
-            <input
-              name="work_date"
-              type="date"
-              value={workDate}
-              onChange={(event) => setWorkDate(event.target.value)}
+      <div className="form-grid">
+        <label className="field field-span-two">
+          <span>工作内容 *</span>
+          <textarea
+            name="content"
+            rows={3}
+            placeholder="今天完成了什么？写下具体进展和结果…"
+            required
+            autoFocus
+          />
+        </label>
+        <label className="field entry-date">
+          <span>工作日期 *</span>
+          <input
+            name="work_date"
+            type="date"
+            value={workDate}
+            onChange={(event) => setWorkDate(event.target.value)}
+            required
+          />
+        </label>
+        <div className="field field-span-two entry-time">
+          <span>投入时间 *</span>
+          <div className="tbp-scroll">
+            <TimeBlockPicker
+              name="time"
               required
+              occupiedBlocks={occupiedBlocks}
             />
-          </label>
-          <div className="field field-span-two">
-            <span>投入时间（圈选时间块）*</span>
-            <div className="tbp-scroll">
-              <TimeBlockPicker
-                name="time"
-                occupiedBlocks={occupiedBlocks}
-              />
-            </div>
-            {occupiedBlocks.length ? (
-              <small className="field-hint">
-                灰色斜纹为当天已录入的时间块（仅提示，可并行重叠圈选）。
-              </small>
-            ) : null}
           </div>
-          <fieldset className="source-options field-span-two">
-            <legend>工作来源</legend>
-            {canViewProjects ? (
-              <label>
-                <input
-                  type="radio"
-                  name="source_type"
-                  checked={sourceType === "project"}
-                  onChange={() => changeSourceType("project")}
-                />
-                <span>现有项目</span>
-              </label>
-            ) : null}
-            {canViewDepartmentWorks ? (
-              <label>
-                <input
-                  type="radio"
-                  name="source_type"
-                  checked={sourceType === "department_work"}
-                  onChange={() => changeSourceType("department_work")}
-                />
-                <span>现有部门工作</span>
-              </label>
-            ) : null}
-            {canCreateProjects ? (
-              <label>
-                <input
-                  type="radio"
-                  name="source_type"
-                  checked={sourceType === "new_project"}
-                  onChange={() => changeSourceType("new_project")}
-                />
-                <span>新建项目</span>
-              </label>
-            ) : null}
-            {canCreateDepartmentWorks ? (
-              <label>
-                <input
-                  type="radio"
-                  name="source_type"
-                  checked={sourceType === "new_department_work"}
-                  onChange={() => changeSourceType("new_department_work")}
-                />
-                <span>新建部门工作</span>
-              </label>
-            ) : null}
+          {occupiedBlocks.length ? (
+            <small className="field-hint">
+              斜纹表示已登记时段，仍可重叠记录。
+            </small>
+          ) : null}
+        </div>
+        <fieldset className="entry-sources field-span-two">
+          <legend>工作来源</legend>
+          {canViewProjects ? (
             <label>
               <input
                 type="radio"
                 name="source_type"
-                checked={sourceType === "none"}
-                onChange={() => changeSourceType("none")}
+                checked={sourceType === "project"}
+                onChange={() => changeSourceType("project")}
               />
-              <span>无来源</span>
-            </label>
-          </fieldset>
-          {sourceType === "project" ? (
-            <label className="field">
-              <span>关联项目 *</span>
-              <select
-                name="project_id"
-                value={selectedProject}
-                onChange={(event) => setSelectedProject(event.target.value)}
-              >
-                <option value="">请选择项目</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
+              <span>现有项目</span>
             </label>
           ) : null}
-          {sourceType === "department_work" ? (
-            <label className="field">
-              <span>关联部门工作 *</span>
-              <select
-                name="department_work_id"
-                value={selectedDepartmentWork}
-                onChange={(event) =>
-                  setSelectedDepartmentWork(event.target.value)
-                }
-              >
-                <option value="">请选择部门工作</option>
-                {departmentWorks.map((work) => (
-                  <option key={work.id} value={work.id}>
-                    {work.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          {sourceType === "new_project" ? (
-            <>
-              <label className="field">
-                <span>新项目名称 *</span>
-                <input
-                  name="new_project_name"
-                  placeholder="例如 某集团集采平台二期"
-                  required
-                />
-              </label>
-              {users.length ? (
-                <label className="field">
-                  <span>项目负责人{ownerRequired ? " *" : ""}</span>
-                  <select
-                    name="new_project_owner_id"
-                    defaultValue={ownerDefault}
-                    required={ownerRequired}
-                  >
-                    {isSuperAdmin ? (
-                      <option value="">请选择负责人</option>
-                    ) : null}
-                    {users.map((user) => (
-                      <option key={user.id} value={user.id}>
-                        {user.display_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-            </>
-          ) : null}
-          {sourceType === "new_department_work" ? (
-            <>
-              <label className="field">
-                <span>部门工作名称 *</span>
-                <input
-                  name="new_department_work_name"
-                  placeholder="例如 季度巡检与资产盘点"
-                  required
-                />
-              </label>
-              {needsDepartmentPick ? (
-                <label className="field">
-                  <span>所属部门 *</span>
-                  <select
-                    name="new_department_work_department_id"
-                    defaultValue={
-                      isSuperAdmin ? "" : (currentDepartmentId ?? "")
-                    }
-                    required
-                  >
-                    <option value="">请选择部门</option>
-                    {selectableDepartments.map((department) => (
-                      <option key={department.id} value={department.id}>
-                        {department.name}
-                        {department.id === currentDepartmentId
-                          ? "（主部门）"
-                          : ""}
-                        {department.leader_id === currentUserId &&
-                        department.id !== currentDepartmentId
-                          ? "（我负责）"
-                          : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-              <label className="field">
-                <span>可见性</span>
-                <select
-                  name="new_department_work_visibility"
-                  defaultValue="department_only"
-                >
-                  <option value="department_only">仅本部门可见</option>
-                  <option value="public">全员公开</option>
-                </select>
-              </label>
-              {users.length ? (
-                <label className="field">
-                  <span>负责人{ownerRequired ? " *" : ""}</span>
-                  <select
-                    name="new_department_work_owner_id"
-                    defaultValue={ownerDefault}
-                    required={ownerRequired}
-                  >
-                    {isSuperAdmin ? (
-                      <option value="">请选择负责人</option>
-                    ) : null}
-                    {users.map((user) => (
-                      <option key={user.id} value={user.id}>
-                        {user.display_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-            </>
-          ) : null}
-          {sourceType === "project" || sourceType === "department_work" ? (
-            <>
-              <CascadingTaskSelect
-                tasks={visibleTasks}
-                value={selectedTask}
-                onChange={changeTask}
-                emptyLabel="不关联任务"
+          {canViewDepartmentWorks ? (
+            <label>
+              <input
+                type="radio"
+                name="source_type"
+                checked={sourceType === "department_work"}
+                onChange={() => changeSourceType("department_work")}
               />
-              <input type="hidden" name="task_id" value={selectedTask} />
-            </>
+              <span>现有部门工作</span>
+            </label>
           ) : null}
-          {hasSource && canCreateTasks ? (
-            <>
-              <label className="field">
-                <span>新建任务标题</span>
-                <input
-                  name="new_task_title"
-                  value={newTaskTitle}
-                  onChange={(event) => changeNewTaskTitle(event.target.value)}
-                  placeholder="留空则不新建任务"
-                />
-              </label>
-              {users.length && newTaskTitle.trim() ? (
-                <label className="field">
-                  <span>任务负责人{ownerRequired ? " *" : ""}</span>
-                  <select
-                    name="new_task_owner_id"
-                    defaultValue={ownerDefault}
-                    required={ownerRequired}
-                  >
-                    {isSuperAdmin ? (
-                      <option value="">请选择负责人</option>
-                    ) : null}
-                    {users.map((user) => (
-                      <option key={user.id} value={user.id}>
-                        {user.display_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-            </>
+          {canCreateProjects ? (
+            <label>
+              <input
+                type="radio"
+                name="source_type"
+                checked={sourceType === "new_project"}
+                onChange={() => changeSourceType("new_project")}
+              />
+              <span>新建项目</span>
+            </label>
           ) : null}
-          <label className="field field-span-two">
-            <span>工作内容 *</span>
-            <textarea
-              name="content"
-              rows={5}
-              placeholder="说明完成了什么、产生了什么结果"
+          {canCreateDepartmentWorks ? (
+            <label>
+              <input
+                type="radio"
+                name="source_type"
+                checked={sourceType === "new_department_work"}
+                onChange={() => changeSourceType("new_department_work")}
+              />
+              <span>新建部门工作</span>
+            </label>
+          ) : null}
+          <label>
+            <input
+              type="radio"
+              name="source_type"
+              checked={sourceType === "none"}
+              onChange={() => changeSourceType("none")}
+            />
+            <span>无来源</span>
+          </label>
+        </fieldset>
+        {sourceType === "project" ? (
+          <label className="field">
+            <span>关联项目 *</span>
+            <select
+              name="project_id"
+              value={selectedProject}
               required
-              autoFocus
+              onChange={(event) => {
+                setSelectedProject(event.target.value);
+                setSelectedTask("");
+              }}
+            >
+              <option value="">请选择项目</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {sourceType === "department_work" ? (
+          <label className="field">
+            <span>关联部门工作 *</span>
+            <select
+              name="department_work_id"
+              value={selectedDepartmentWork}
+              required
+              onChange={(event) => {
+                setSelectedDepartmentWork(event.target.value);
+                setSelectedTask("");
+              }}
+            >
+              <option value="">请选择部门工作</option>
+              {departmentWorks.map((work) => (
+                <option key={work.id} value={work.id}>
+                  {work.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <fieldset className="entry-conditional" disabled={sourceType !== "new_project"} aria-label="新项目">
+          <label className="field">
+            <span>新项目名称 *</span>
+            <input
+              name="new_project_name"
+              placeholder="例如 某集团集采平台二期"
+              required
             />
           </label>
+          {users.length ? (
+            <label className="field">
+              <span>项目负责人{ownerRequired ? " *" : ""}</span>
+              <select
+                name="new_project_owner_id"
+                defaultValue={ownerDefault}
+                required={ownerRequired}
+              >
+                {isSuperAdmin ? (
+                  <option value="">请选择负责人</option>
+                ) : null}
+                {users.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+        </fieldset>
+        <fieldset className="entry-conditional" disabled={sourceType !== "new_department_work"} aria-label="新部门工作">
+          <label className="field">
+            <span>部门工作名称 *</span>
+            <input
+              name="new_department_work_name"
+              placeholder="例如 季度巡检与资产盘点"
+              required
+            />
+          </label>
+          {needsDepartmentPick ? (
+            <label className="field">
+              <span>所属部门 *</span>
+              <select
+                name="new_department_work_department_id"
+                defaultValue={
+                  isSuperAdmin ? "" : (currentDepartmentId ?? "")
+                }
+                required
+              >
+                <option value="">请选择部门</option>
+                {selectableDepartments.map((department) => (
+                  <option key={department.id} value={department.id}>
+                    {department.name}
+                    {department.id === currentDepartmentId
+                      ? "（主部门）"
+                      : ""}
+                    {department.leader_id === currentUserId &&
+                    department.id !== currentDepartmentId
+                      ? "（我负责）"
+                      : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <label className="field">
+            <span>可见性</span>
+            <select
+              name="new_department_work_visibility"
+              defaultValue="department_only"
+            >
+              <option value="department_only">仅本部门可见</option>
+              <option value="public">全员公开</option>
+            </select>
+          </label>
+          {users.length ? (
+            <label className="field">
+              <span>负责人{ownerRequired ? " *" : ""}</span>
+              <select
+                name="new_department_work_owner_id"
+                defaultValue={ownerDefault}
+                required={ownerRequired}
+              >
+                {isSuperAdmin ? (
+                  <option value="">请选择负责人</option>
+                ) : null}
+                {users.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+        </fieldset>
+        {(sourceType === "project" || sourceType === "department_work") && !addingTask ? (
+          <>
+            <CascadingTaskSelect
+              tasks={visibleTasks}
+              value={selectedTask}
+              onChange={changeTask}
+              emptyLabel="不关联任务"
+            />
+            <input type="hidden" name="task_id" value={selectedTask} />
+          </>
+        ) : null}
+        {hasSource && canCreateTasks && (
+          <label className="toggle-filter field-span-two">
+            <input
+              type="checkbox"
+              checked={addingTask}
+              onChange={(event) => {
+                setAddingTask(event.target.checked);
+                if (event.target.checked) setSelectedTask("");
+              }}
+            />
+            <span />
+            同时新建任务
+          </label>
+        )}
+        <fieldset className="entry-conditional" disabled={!hasSource || !canCreateTasks || !addingTask} aria-label="新建任务">
+            <label className="field">
+              <span>新建任务标题 *</span>
+              <input
+                name="new_task_title"
+                value={newTaskTitle}
+                onChange={(event) => changeNewTaskTitle(event.target.value)}
+                placeholder="输入任务标题" required
+              />
+            </label>
+            {users.length && newTaskTitle.trim() ? (
+              <label className="field">
+                <span>任务负责人{ownerRequired ? " *" : ""}</span>
+                <select
+                  name="new_task_owner_id"
+                  defaultValue={ownerDefault}
+                  required={ownerRequired}
+                >
+                  {isSuperAdmin ? (
+                    <option value="">请选择负责人</option>
+                  ) : null}
+                  {users.map((user) => (
+                    <option key={user.id} value={user.id}>
+                      {user.display_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+        </fieldset>
+        <EntryMore title="风险与下一步行动">
           <label className="field">
             <span>风险或阻塞</span>
             <textarea name="risk" rows={3} placeholder="没有可留空" />
@@ -1399,51 +1414,40 @@ function QuickCreateModal({
             <span>下一步行动</span>
             <textarea name="next_action" rows={3} placeholder="下一步准备做什么" />
           </label>
-          <div className="field-span-two deliverable-toggle">
-            <label className="toggle-filter">
-              <input
-                type="checkbox"
-                checked={deliverableEnabled}
-                disabled={!hasSource}
-                onChange={(event) => setDeliverableEnabled(event.target.checked)}
-              />
-              <span />
-              添加产出物链接
-            </label>
-            {!hasSource ? (
-              <small className="field-hint">
-                产出物必须挂在项目或部门工作上，请先选择或新建来源。
-              </small>
-            ) : null}
-          </div>
-          {deliverableEnabled && hasSource ? (
-            <>
-              <label className="field">
-                <span>产出物名称</span>
-                <input name="deliverable_name" placeholder="例如 总体方案 V3" />
-              </label>
-              <label className="field">
-                <span>访问地址</span>
-                <input
-                  name="deliverable_url"
-                  type="url"
-                  placeholder="https://intranet.example/..."
-                />
-              </label>
-            </>
+        </EntryMore>
+        <div className="field-span-two deliverable-toggle">
+          <label className="toggle-filter">
+            <input
+              type="checkbox"
+              checked={deliverableEnabled && hasSource}
+              disabled={!hasSource}
+              onChange={(event) => setDeliverableEnabled(event.target.checked)}
+            />
+            <span />
+            添加产出物链接
+          </label>
+          {!hasSource ? (
+            <small className="field-hint">
+              产出物必须挂在项目或部门工作上，请先选择或新建来源。
+            </small>
           ) : null}
         </div>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在提交…" : "提交记录"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+        <fieldset className="entry-conditional" disabled={!(deliverableEnabled && hasSource)} aria-label="产出物">
+          <label className="field">
+            <span>产出物名称 *</span>
+            <input name="deliverable_name" required placeholder="例如 总体方案 V3" />
+          </label>
+          <label className="field">
+            <span>访问地址 *</span>
+            <input
+              name="deliverable_url" required
+              type="url"
+              placeholder="https://intranet.example/..."
+            />
+          </label>
+        </fieldset>
+      </div>
+    </EntryDialog>
   );
 }
 

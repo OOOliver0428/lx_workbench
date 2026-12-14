@@ -14,7 +14,8 @@ import type {
 } from "../types";
 import { pinyinMatchAny } from "../pinyin";
 import { Plus, Search } from "./icons";
-import { EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
+import { EntryDialog } from "./entry-dialog";
+import { EmptyState, InlineNotice, StatusBadge } from "./ui";
 
 const statusFilters: Array<[DepartmentWorkStatus, string]> = [
   ["in_progress", "进行中"],
@@ -392,110 +393,93 @@ function DepartmentWorkFormModal({
   }
 
   return (
-    <Modal
+    <EntryDialog
+      kind="department"
       title={editing ? "编辑部门工作" : "新建部门工作"}
-      eyebrow={editing ? "EDIT DEPARTMENT WORK" : "NEW DEPARTMENT WORK"}
+      action={editing ? "保存修改" : "创建部门工作"}
+      pending={submitting}
+      error={error}
       onClose={onClose}
+      onSubmit={submit}
     >
-      <form className="modal-form" onSubmit={submit}>
-        <div className="form-grid">
-          <label className="field field-span-two">
-            <span>事项名称 *</span>
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="使用团队能够长期识别的正式名称"
-              required
-              autoFocus
-            />
-          </label>
-          <label className="field">
-            <span>所属部门</span>
-            <select
-              value={departmentId}
-              onChange={(event) => setDepartmentId(event.target.value)}
-              disabled={editing}
-              required={!editing && !primaryDepartmentId}
-            >
-              {editing ? null : (
-                <option value="">
-                  {primaryDepartmentId
-                    ? "跟随我的主部门"
-                    : "请选择所属部门"}
-                </option>
-              )}
-              {departmentOptions.map((department) => (
-                <option key={department.id} value={department.id}>
-                  {department.name}
-                  {department.id === primaryDepartmentId ? "（主部门）" : ""}
-                  {department.leader_id === context.user.id &&
-                  department.id !== primaryDepartmentId
-                    ? "（我负责）"
-                    : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>负责人</span>
-            <select
-              value={ownerId}
-              onChange={(event) => setOwnerId(event.target.value)}
-            >
-              <option value="">由我负责</option>
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <fieldset className="field field-span-two visibility-options">
-            <span>可见性</span>
-            <div className="segmented-filter" aria-label="可见性">
-              {(
-                [
-                  ["department_only", "仅本部门可见"],
-                  ["public", "全员公开"],
-                ] as Array<[DepartmentWorkVisibility, string]>
-              ).map(([value, label]) => (
-                <button
-                  type="button"
-                  key={value}
-                  className={visibility === value ? "active" : ""}
-                  onClick={() => setVisibility(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-          <label className="field field-span-two">
-            <span>事项说明</span>
-            <textarea
-              rows={4}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="说明事项目标、范围和协作方式"
-            />
-          </label>
+      <div className="form-grid">
+        <label className="field field-span-two">
+          <span>事项名称 *</span>
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="例如，季度巡检与资产盘点"
+            required
+            autoFocus
+          />
+        </label>
+        <label className="field">
+          <span>所属部门{!editing && !primaryDepartmentId && " *"}</span>
+          <select
+            value={departmentId}
+            onChange={(event) => setDepartmentId(event.target.value)}
+            disabled={editing}
+            required={!editing && !primaryDepartmentId}
+          >
+            {editing ? null : (
+              <option value="">
+                {primaryDepartmentId
+                  ? "跟随我的主部门"
+                  : "请选择所属部门"}
+              </option>
+            )}
+            {departmentOptions.map((department) => (
+              <option key={department.id} value={department.id}>
+                {department.name}
+                {department.id === primaryDepartmentId ? "（主部门）" : ""}
+                {department.leader_id === context.user.id &&
+                department.id !== primaryDepartmentId
+                  ? "（我负责）"
+                  : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>负责人</span>
+          <select
+            value={ownerId}
+            onChange={(event) => setOwnerId(event.target.value)}
+          >
+            <option value="">由我负责</option>
+            {users.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.display_name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="field field-span-two">
+          <span>可见性</span>
+          <div className="entry-switch" role="radiogroup" aria-label="可见性">
+            {(
+              [
+                ["department_only", "仅本部门可见"],
+                ["public", "全员公开"],
+              ] as Array<[DepartmentWorkVisibility, string]>
+            ).map(([value, label]) => (
+              <label key={value}>
+                <input type="radio" name="visibility" checked={visibility === value} onChange={() => setVisibility(value)} />
+                {label}
+              </label>
+            ))}
+          </div>
         </div>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting
-              ? editing
-                ? "正在保存…"
-                : "正在创建…"
-              : editing
-                ? "保存修改"
-                : "创建部门工作"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+        <label className="field field-span-two">
+          <span>事项说明</span>
+          <textarea
+            rows={4}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            placeholder="说明事项目标、范围和协作方式"
+          />
+        </label>
+      </div>
+    </EntryDialog>
   );
 }
