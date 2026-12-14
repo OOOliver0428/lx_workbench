@@ -118,7 +118,7 @@ body:has(.entry-dialog[open]) { overflow: hidden; }
 .entry-actions small, .entry-member-head small { color: var(--muted); font-size: 12px; font-weight: 400; }
 .entry-actions kbd { font-family: inherit; padding: 1px 4px; border-radius: 4px; border: 1px solid var(--line-strong); background: var(--surface); }
 .entry-actions .primary-button { display: inline-flex; gap: 6px; justify-content: center; align-items: center; }
-.entry-dialog .entry-confirm .primary-button { background: var(--red); }
+.entry-dialog .entry-confirm .primary-button { background: var(--danger-fill); }
 .entry-actions .tabler-icon-loader-2 { animation: entry-spin .85s linear infinite; }
 .entry-dialog :is(.entry-people button, .time-tools button, .entry-chosen button, .entry-close):active { scale: .96; }
 
@@ -280,7 +280,7 @@ body:has(.entry-dialog[open]) { overflow: hidden; }
 .entry-time .tbp-scroll { padding: 0 5px 4px; overflow: visible; }
 .entry-time .tbp-track { min-width: 0; height: 38px; background: var(--surface); border-radius: 7px; }
 .entry-time .tbp-hint { font-size: 12px; }
-.entry-time .tbp-block { background: var(--action); color: white; }
+.entry-time .tbp-block { background: var(--action); color: var(--on-accent); }
 .time-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 9px; }
 .time-tools button { color: var(--accent); border: 1px solid var(--line-strong); background: var(--surface); padding: 5px 8px; }
 .time-tools button:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-soft); }
