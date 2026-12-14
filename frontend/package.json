@@ -11,10 +11,11 @@
     "login-artwork:build": "node scripts/process-login-artwork.mjs",
     "build": "vinext build",
     "start": "vinext start",
-    "test": "npm run build && node --experimental-strip-types --test tests/rendered-html.test.mjs tests/dashboard-loading.test.mjs tests/record-pagination.test.mjs tests/weekly-preview.test.mjs tests/theme-coverage.test.mjs tests/audit-labels.test.mjs tests/changelog-unread.test.mjs tests/phone-verification.test.mjs tests/avatar-upload.test.mjs",
+    "test": "npm run build && node --experimental-strip-types --test tests/rendered-html.test.mjs tests/dashboard-loading.test.mjs tests/record-pagination.test.mjs tests/weekly-preview.test.mjs tests/theme-coverage.test.mjs tests/audit-labels.test.mjs tests/changelog-unread.test.mjs tests/phone-verification.test.mjs tests/avatar-upload.test.mjs tests/task-filter.test.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next"
   },
   "dependencies": {
+    "@tabler/icons-react": "^3.58.0",
     "pinyin-pro": "^3.28.2",
     "react": "19.2.8",
     "react-dom": "19.2.8"
