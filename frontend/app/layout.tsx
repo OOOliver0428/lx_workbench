@@ -1,4 +1,6 @@
 import "./globals.css";
+import "./workspace.css";
+import "./task-register.css";
 import loginArtwork from "./login-artwork.json";
 
 export const metadata = {

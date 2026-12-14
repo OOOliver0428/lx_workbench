@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { api, apiErrorMessage, ApiClientError } from "../api";
 import { canManageTaskObject } from "../object-permissions";
-import { pinyinMatchAny } from "../pinyin";
+import { filterTasks, taskQuery } from "../task-filter";
 import type {
   DepartmentWork,
   ProjectSummary,
@@ -16,6 +16,8 @@ import type {
   UserCandidate,
 } from "../types";
 import { AvatarImage } from "./avatar";
+import { IconBell, IconFilter, IconCircleCheck } from "@tabler/icons-react";
+import { TaskRow } from "./task-register";
 import { Plus, Search } from "./icons";
 import { EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
 import {
@@ -66,15 +68,23 @@ const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
 };
 
 export function TasksView({
+  onOpenUpdates,
   canEdit,
   canCreate,
   currentUser,
 }: {
+  onOpenUpdates: () => void;
   canEdit: boolean;
   canCreate: boolean;
   currentUser: User;
 }) {
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [activeTasks, setActiveTasks] = useState<Task[]>([]);
+  const [extra, setExtra] = useState<{
+    base: Task[];
+    query: string;
+    rows: Task[];
+    error?: string;
+  } | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [departmentWorks, setDepartmentWorks] = useState<DepartmentWork[]>([]);
   const [users, setUsers] = useState<UserCandidate[]>([]);
@@ -84,7 +94,23 @@ export function TasksView({
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [boardMode, setBoardMode] = useState<"overview" | "board">("overview");
+  const [boardMode, setBoardMode] = useState<"list" | "overview" | "board">("list");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const filterCount = Number(Boolean(status)) + Number(Boolean(sourceFilter));
+  const filtered = filterCount > 0 || Boolean(search.trim());
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(""), 2400);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  function clearFilters() {
+    setSearch("");
+    setStatus("");
+    setSourceFilter("");
+  }
   const [openGroupKey, setOpenGroupKey] = useState<string | null>(null);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -101,18 +127,19 @@ export function TasksView({
 
   const load = useCallback(async () => {
     setLoading(true);
+    setFeedback("");
     setError("");
     try {
       const params = new URLSearchParams();
       params.set("time_scope", "all");
-      if (status) params.set("status", status);
       const [taskRows, projectRows, workRows, userRows] = await Promise.all([
         api.tasks.list(params),
         api.projects.list(),
         api.departmentWorks.list(),
         api.users.candidates(),
       ]);
-      setTasks(taskRows);
+      setActiveTasks(taskRows);
+      setExtra(null);
       setProjects(projectRows);
       setDepartmentWorks(
         workRows.filter((work) => work.status !== "archived"),
@@ -125,12 +152,38 @@ export function TasksView({
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, []);
 
   useEffect(() => {
     const timeout = window.setTimeout(load, 0);
     return () => window.clearTimeout(timeout);
   }, [load]);
+
+  const query = taskQuery(status, sourceFilter, activeTasks.length);
+  const result = extra?.query === query && extra.base === activeTasks ? extra : null;
+  const fetching = Boolean(query && !result && !error);
+  const queryError = result?.error;
+  useEffect(() => {
+    if (!query || loading || error || result) return;
+    let cancelled = false;
+    api.tasks.list(new URLSearchParams(query)).then(
+      (rows) => {
+        if (!cancelled) setExtra({ base: activeTasks, query, rows });
+      },
+      (caught) => {
+        if (!cancelled) setExtra({ base: activeTasks, query, rows: [], error: apiErrorMessage(caught, "任务筛选失败") });
+      },
+    );
+    return () => { cancelled = true; };
+  }, [activeTasks, error, loading, query, result]);
+
+  // Keep the active hierarchy available even while displaying a filtered result.
+  const tasks = useMemo(() => {
+    if (!result) return activeTasks;
+    const byId = new Map(activeTasks.map((task) => [task.id, task]));
+    for (const task of result.rows) byId.set(task.id, task);
+    return [...byId.values()];
+  }, [activeTasks, result]);
 
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -152,6 +205,7 @@ export function TasksView({
     () => new Map(users.map((user) => [user.id, user.display_name])),
     [users],
   );
+  const owners = useMemo(() => new Map(users.map((user) => [user.id, user])), [users]);
   const childrenByParent = useMemo(() => {
     const map = new Map<string, Task[]>();
     tasks.forEach((task) => {
@@ -163,25 +217,8 @@ export function TasksView({
   }, [tasks]);
 
   const visibleTasks = useMemo(
-    () =>
-      tasks.filter((task) => {
-        if (sourceFilter) {
-          const separator = sourceFilter.indexOf(":");
-          const kind = sourceFilter.slice(0, separator);
-          const id = sourceFilter.slice(separator + 1);
-          if (kind === "project" && task.project_id !== id) return false;
-          if (kind === "work" && task.department_work_id !== id) return false;
-        }
-        return pinyinMatchAny(
-          [
-            task.title,
-            userNames.get(task.owner_id),
-            ...task.collaborator_ids.map((id) => userNames.get(id)),
-          ],
-          search,
-        );
-      }),
-    [tasks, sourceFilter, search, userNames],
+    () => filterTasks(query ? result?.rows ?? [] : activeTasks, userNames, status, sourceFilter, search),
+    [query, result, activeTasks, status, sourceFilter, search, userNames],
   );
 
   const taskGroups = useMemo<TaskGroup[]>(() => {
@@ -241,8 +278,7 @@ export function TasksView({
       ].push(task);
     }
     return buckets;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleTasks, activeScope]);
+  }, [visibleTasks, activeScope, bucketWindow.today, bucketWindow.weekEnd]);
 
   const groupBuckets = useMemo<Record<TimeBucket, TaskGroup[]> | null>(() => {
     if (!timeBuckets || !activeScope) return null;
@@ -272,14 +308,10 @@ export function TasksView({
       buckets[bucket].push(group);
     }
     return buckets;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskGroups, timeBuckets, activeScope]);
+  }, [taskGroups, timeBuckets, activeScope, bucketWindow.today, bucketWindow.weekEnd]);
 
-  const dueSectionLabel = timeScope === "today" ? "今日待完成" : "本周待完成";
-  const dueEmptyHint =
-    timeScope === "today"
-      ? "今天没有待完成的任务，可以处理逾期或规划后续安排"
-      : "本周没有待完成的任务，可以处理逾期或规划后续安排";
+  const dueSectionLabel = timeScope === "today" ? "今日到期" : "本周到期";
+  const dueEmptyHint = timeScope === "today" ? "今天没有到期任务" : "本周剩余时间没有到期任务";
 
   function collectDescendants(taskId: string) {
     const collected: Task[] = [];
@@ -312,6 +344,7 @@ export function TasksView({
         status: target,
       });
       await load();
+      setFeedback(task.status === "blocked" ? "已解除阻塞" : "已开始处理");
     } catch (caught) {
       setError(
         caught instanceof ApiClientError ? caught.message : "状态更新失败",
@@ -335,8 +368,22 @@ export function TasksView({
     );
   }
 
+  function canManage(task: Task) {
+    return canManageTaskObject(
+      canEdit, currentUser, task,
+      task.project_id ? projectOwners.get(task.project_id) : workOwners.get(task.department_work_id ?? ""),
+    );
+  }
+
+  function renderRow(task: Task) {
+    return (
+      <TaskRow key={task.id} task={task} owner={owners.get(task.owner_id)}
+        source={taskSourceName(task, projectNames, workNames)}
+        onOpen={() => setDetailTaskId(task.id)} />
+    );
+  }
+
   function renderTaskCard(task: Task) {
-    const terminal = TERMINAL_STATUSES.has(task.status);
     return (
       <article className="task-card" key={task.id}>
         <div className={`priority-rail priority-${task.priority}`} />
@@ -393,87 +440,36 @@ export function TasksView({
           <div className="blocker-note">阻塞：{task.blocker_reason}</div>
         ) : null}
         <footer>
-          {canManageTaskObject(
-            canEdit,
-            currentUser,
-            task,
-            task.project_id
-              ? projectOwners.get(task.project_id)
-              : workOwners.get(task.department_work_id ?? ""),
-          )
-            ? (
-              <>
-                <button
-                  className="text-button"
-                  onClick={() => setEditingTask(task)}
-                >
-                  编辑
-                </button>
-                <button
-                  className="text-button"
-                  onClick={() => setReassigningTask(task)}
-                >
-                  转派
-                </button>
-                {nextTaskActions(task.status).map((action) => (
-                  <button
-                    key={action.status}
-                    className={action.primary ? "small-primary" : "text-button"}
-                    onClick={() => requestTransition(task, action.status)}
-                  >
-                    {action.label}
-                  </button>
-                ))}
-                {!terminal ? (
-                  <button
-                    className="text-button"
-                    onClick={() => setProgressTask(task)}
-                  >
-                    更新进度
-                  </button>
-                ) : null}
-                {task.progress_enabled ? (
-                  <button
-                    className="text-button"
-                    onClick={() => setHistoryTask(task)}
-                  >
-                    进度历史
-                  </button>
-                ) : null}
-                {canCreate && task.level < 2 && !terminal ? (
-                  <button
-                    className="text-button"
-                    onClick={() => {
-                      setCreateParent(task);
-                      setCreateOpen(true);
-                    }}
-                  >
-                    新建子任务
-                  </button>
-                ) : null}
-                <button
-                  className="text-button"
-                  style={{ color: "var(--red)" }}
-                  onClick={() => setDeletingTask(task)}
-                >
-                  删除
-                </button>
-              </>
-            )
-            : null}
+          <button className="text-button" onClick={() => setDetailTaskId(task.id)}>
+            查看详情
+          </button>
         </footer>
       </article>
     );
   }
 
   return (
-    <div className="view-shell">
+    <div className="view-shell tasks-workspace">
+      <div className="register-top">
+        <span>工作空间 <span aria-hidden="true">/</span> <strong>任务</strong></span>
+        <button type="button" className="icon-button" onClick={onOpenUpdates} title="更新日志" aria-label="查看更新日志">
+          <IconBell size={20} stroke={1.65} />
+        </button>
+        <label className="search-box">
+          <span aria-hidden="true">
+            <Search size={16} />
+          </span>
+          <input
+            type="search"
+            aria-label="搜索任务或参与人"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="搜索任务或参与人"
+          />
+        </label>
+      </div>
       <header className="view-header">
-        <div>
-          <p className="eyebrow">DELIVERY FLOW</p>
-          <h1>任务</h1>
-          <p>围绕项目与部门工作组织可执行事项，清楚记录负责人、阻塞与完成结果。</p>
-        </div>
+        <h1>任务 <span>{visibleTasks.length}</span></h1>
         {canCreate ? (
           <button
             className="primary-button"
@@ -487,39 +483,28 @@ export function TasksView({
         ) : null}
       </header>
 
-      {boardMode === "board" || !openGroup ? (
-        <section className="toolbar">
-          <div className="segmented-filter" aria-label="显示模式">
-            <button
-              className={boardMode === "overview" ? "active" : ""}
-              onClick={() => setBoardMode("overview")}
-            >
-              总览
-            </button>
-            <button
-              className={boardMode === "board" ? "active" : ""}
-              onClick={() => setBoardMode("board")}
-            >
-              看板
-            </button>
+      {!openGroup && (
+        <section className="register-tools">
+          <div className="register-tabs" role="group" aria-label="显示模式">
+            {([["list", "清单"], ["board", "看板"], ["overview", "分组"]] as const).map(([mode, label]) => (
+              <button key={mode} aria-pressed={boardMode === mode} onClick={() => setBoardMode(mode)}>
+                {label}
+              </button>
+            ))}
           </div>
-          <div className="segmented-filter" aria-label="时间范围筛选">
-          {(
-            [
-              ["today", "今天"],
-              ["week", "本周"],
-              ["all", "全部"],
-            ] as Array<[TaskTimeScope, string]>
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              className={timeScope === value ? "active" : ""}
-              onClick={() => setTimeScope(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+          <select aria-label="时间范围筛选" value={timeScope}
+            onChange={(event) => setTimeScope(event.target.value as TaskTimeScope)}>
+            <option value="today">今天</option>
+            <option value="week">本周</option>
+            <option value="all">全部日期</option>
+          </select>
+          <button className="filter-trigger" aria-expanded={filtersOpen} aria-controls="task-filters"
+            onClick={() => setFiltersOpen(!filtersOpen)}>
+            <IconFilter size={17} stroke={1.6} />筛选{filterCount > 0 && ` · ${filterCount}`}
+          </button>
+        </section>
+      )}
+      <div id="task-filters" className="register-filters" hidden={!filtersOpen || Boolean(openGroup)}>
         <label className="select-filter select-wide">
           <span>来源</span>
           <select
@@ -549,7 +534,7 @@ export function TasksView({
             value={status}
             onChange={(event) => setStatus(event.target.value)}
           >
-            <option value="">全部状态</option>
+            <option value="">未结束任务</option>
             <option value="todo">待开始</option>
             <option value="in_progress">处理中</option>
             <option value="blocked">阻塞</option>
@@ -557,26 +542,53 @@ export function TasksView({
             <option value="cancelled">已取消</option>
           </select>
         </label>
-        <label className="search-box">
-          <span aria-hidden="true">
-            <Search size={16} />
-          </span>
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="搜索任务或参与人"
-          />
-        </label>
-        <div className="toolbar-meta">
-          <strong>{visibleTasks.length}</strong>
-          <span>项任务</span>
-        </div>
-      </section>
-      ) : null}
+        <button className="text-button" disabled={!filtered} onClick={clearFilters}>清除筛选</button>
+      </div>
 
-      {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-
-      {boardMode === "overview" ? (
+      {error && <InlineNotice tone="error">{error} <button className="text-button" onClick={() => void load()}>重试</button></InlineNotice>}
+      {feedback && <div role="status" className="task-feedback"><IconCircleCheck size={18} />{feedback}</div>}
+      {queryError ? (
+        <InlineNotice tone="error">
+          {queryError} <button className="text-button" onClick={() => setExtra(null)}>重试</button>
+        </InlineNotice>
+      ) : fetching ? (
+        <div className="list-loading" role="status">正在筛选任务…</div>
+      ) : boardMode === "list" ? (
+        <section className="task-register" aria-label="任务清单" aria-busy={loading}>
+          <div className="register-head">
+            <span>任务名称</span><span>来源</span><span>负责人</span>
+            <span>优先级</span><span>截止日期</span><span>状态</span>
+          </div>
+          {loading && !tasks.length ? (
+            <div className="list-loading">正在载入任务…</div>
+          ) : visibleTasks.length ? (
+            <div className="register-results" key={[status, sourceFilter, timeScope].join("/")}>
+              {timeBuckets ? (
+                <>
+                  {timeBuckets.overdue.length > 0 && renderDivider("截止日期已过", { danger: true })}
+                  {timeBuckets.overdue.map(renderRow)}
+                  {timeBuckets.overdue.length > 0 && timeBuckets.due.length > 0 && renderDivider(dueSectionLabel)}
+                  {timeBuckets.due.map(renderRow)}
+                  {timeBuckets.future.length > 0 && renderDivider("更晚到期")}
+                  {timeBuckets.future.map(renderRow)}
+                  {timeBuckets.none.length > 0 && renderDivider("未设置截止日期")}
+                  {timeBuckets.none.map(renderRow)}
+                </>
+              ) : visibleTasks.map(renderRow)}
+            </div>
+          ) : !error && (
+            <div className="register-empty">
+              <EmptyState title={filtered ? "没有匹配的任务" : "暂无任务"}
+                description={filtered ? "试试其他关键词或筛选条件。" : canCreate ? "点击新建任务开始安排工作。" : "当前没有可查看的任务。"} />
+              {filtered && <button className="secondary-button" onClick={clearFilters}>清除筛选</button>}
+            </div>
+          )}
+          <footer aria-live="polite">
+            共 {visibleTasks.length} 项任务
+            {(result?.rows ?? activeTasks).length >= 500 && " · 仅加载前 500 项，可按来源或状态缩小范围"}
+          </footer>
+        </section>
+      ) : boardMode === "overview" ? (
         loading ? (
           <div className="list-loading">
             <i />
@@ -595,7 +607,7 @@ export function TasksView({
             <>
               {groupBuckets.overdue.length ? (
                 <>
-                  {renderDivider("已逾期", { danger: true })}
+                  {renderDivider("截止日期已过", { danger: true })}
                   <TaskGroupOverview
                     groups={groupBuckets.overdue}
                     onOpenGroup={(group) => setOpenGroupKey(group.key)}
@@ -657,7 +669,7 @@ export function TasksView({
             <>
               {timeBuckets.overdue.length ? (
                 <>
-                  {renderDivider("已逾期", { danger: true })}
+                  {renderDivider("截止日期已过", { danger: true })}
                   {timeBuckets.overdue.map(renderTaskCard)}
                 </>
               ) : null}
@@ -700,14 +712,7 @@ export function TasksView({
           childTasks={childrenByParent.get(detailTask.id) ?? []}
           userNames={userNames}
           users={users}
-          canManage={canManageTaskObject(
-            canEdit,
-            currentUser,
-            detailTask,
-            detailTask.project_id
-              ? projectOwners.get(detailTask.project_id)
-              : workOwners.get(detailTask.department_work_id ?? ""),
-          )}
+          canManage={canManage(detailTask)}
           canCreate={canCreate}
           transitionActions={nextTaskActions(detailTask.status)}
           onClose={() => setDetailTaskId(null)}
@@ -754,6 +759,7 @@ export function TasksView({
             setCreateOpen(false);
             setCreateParent(null);
             await load();
+            setFeedback("已创建任务");
           }}
         />
       ) : null}
@@ -766,6 +772,7 @@ export function TasksView({
           onSaved={async () => {
             setEditingTask(null);
             await load();
+            setFeedback("已保存修改");
           }}
         />
       ) : null}
@@ -778,6 +785,7 @@ export function TasksView({
           onSaved={async () => {
             setReassigningTask(null);
             await load();
+            setFeedback("已转派任务");
           }}
         />
       ) : null}
@@ -793,6 +801,7 @@ export function TasksView({
           onSaved={async () => {
             setTransitionRequest(null);
             await load();
+            setFeedback("已更新任务状态");
           }}
         />
       ) : null}
@@ -804,6 +813,7 @@ export function TasksView({
           onSaved={async () => {
             setProgressTask(null);
             await load();
+            setFeedback("已保存进度");
           }}
         />
       ) : null}
@@ -824,6 +834,7 @@ export function TasksView({
           onDeleted={async () => {
             setDeletingTask(null);
             await load();
+            setFeedback("已删除任务");
           }}
         />
       ) : null}
@@ -1193,7 +1204,10 @@ function TaskProgressModal({
           <input
             type="checkbox"
             checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
+            onChange={(event) => {
+              setEnabled(event.target.checked);
+              setError("");
+            }}
           />
           <span />
           开启进度跟踪
@@ -1209,7 +1223,10 @@ function TaskProgressModal({
                 max="100"
                 step="5"
                 value={percent}
-                onChange={(event) => setPercent(Number(event.target.value))}
+                onChange={(event) => {
+                  setPercent(Number(event.target.value));
+                  setError("");
+                }}
               />
             </label>
             <label className="field">
@@ -1242,7 +1259,7 @@ function TaskProgressModal({
           <button type="button" className="secondary-button" onClick={onClose}>
             取消
           </button>
-          <button className="primary-button" disabled={submitting}>
+          <button className="primary-button" disabled={submitting || (!enabled && !task.progress_enabled)}>
             {submitting ? "正在保存…" : "保存进度"}
           </button>
         </footer>

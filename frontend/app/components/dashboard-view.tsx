@@ -94,24 +94,18 @@ const ATTENTION: Record<
 
 const PAGE_COPY: Record<
   DashboardPage,
-  { label: string; eyebrow: string; title: string; index: string }
+  { label: string; index: string }
 > = {
   opp: {
     label: "商机追踪",
-    eyebrow: "解决方案部 · 商机驾驶舱",
-    title: "商机进展状态，一屏看清",
     index: "01",
   },
   work: {
     label: "工作管理",
-    eyebrow: "解决方案部 · 周度工作管理",
-    title: "人在、产出在、进展在",
     index: "02",
   },
   overview: {
     label: "周期总览",
-    eyebrow: "解决方案部 · 周期总览",
-    title: "跨周趋势与团队节奏",
     index: "03",
   },
 };
@@ -242,7 +236,7 @@ export function DashboardView({
   return (
     <main className="war-room">
       <header className="war-room-topbar">
-        <div className="war-room-title-lockup" />
+        <div className="war-room-title-lockup">作战台</div>
         <nav className="war-room-tabs" aria-label="作战台视图">
           {dashboard.accessible_pages.map((pageId) => (
             <button
@@ -293,8 +287,7 @@ export function DashboardView({
       {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
       <section className="war-room-headline">
         <div>
-          <p>{page.eyebrow}</p>
-          <h1>{page.title}</h1>
+          <h1>{page.label}</h1>
           <span>
             {headlineSubtitle(activePage, dashboard)}
           </span>

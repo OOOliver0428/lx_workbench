@@ -12,7 +12,8 @@ import type { CSSProperties } from "react";
 import type { Task, TaskStatus, UserCandidate } from "../types";
 import { AvatarImage } from "./avatar";
 import { ChevronLeft } from "./icons";
-import { InlineNotice, Modal, StatusBadge } from "./ui";
+import { TaskDrawer, RegisterStatus } from "./task-register";
+import { InlineNotice } from "./ui";
 
 export interface TaskGroup {
   key: string;
@@ -925,30 +926,30 @@ export function TaskDetailModal({
   const collaborators = users.filter((user) =>
     task.collaborator_ids.includes(user.id),
   );
+  const primary = transitionActions.find((action) => action.primary);
   return (
-    <Modal
-      title={task.title}
-      eyebrow={sourceName}
-      onClose={onClose}
-      wide
-    >
+    <TaskDrawer onClose={onClose}>
       <div className="modal-form task-detail-modal">
+        <h2>{task.title}</h2>
         <div className="task-detail-statusbar">
-          <StatusBadge status={task.status} />
-          <span className={`priority-label priority-${task.priority}`}>
-            {PRIORITY_LABELS[task.priority]} 优先级
-          </span>
+          <RegisterStatus status={task.status} />
           {task.level > 0 ? (
             <span className="task-level-tag">L{task.level + 1} 子任务</span>
           ) : null}
         </div>
-        <p className="task-detail-desc">
-          {task.description || "暂未填写任务说明。"}
-        </p>
+        {task.description && <p className="task-detail-desc">{task.description}</p>}
         <dl className="task-detail-grid">
+          <div>
+            <dt>来源</dt>
+            <dd>{sourceName}</dd>
+          </div>
           <div>
             <dt>负责人</dt>
             <dd>{userNames.get(task.owner_id) ?? "未知用户"}</dd>
+          </div>
+          <div>
+            <dt>优先级</dt>
+            <dd>{PRIORITY_LABELS[task.priority]}</dd>
           </div>
           <div>
             <dt>截止日期</dt>
@@ -1029,27 +1030,32 @@ export function TaskDetailModal({
           </div>
         ) : null}
         {canManage ? (
-          <footer className="modal-actions task-detail-actions">
+          <footer className="task-detail-actions">
+            {!terminal && (
+              <div className="task-main-actions">
+                {primary && (
+                  <button className="small-primary" onClick={() => onTransition(primary.status)}>
+                    {primary.label}
+                  </button>
+                )}
+                <button className="secondary-button" onClick={onProgress}>更新进度</button>
+              </div>
+            )}
             <button className="text-button" onClick={onEdit}>
               编辑
             </button>
             <button className="text-button" onClick={onReassign}>
               转派
             </button>
-            {transitionActions.map((action) => (
+            {transitionActions.filter((action) => !action.primary).map((action) => (
               <button
                 key={action.status}
-                className={action.primary ? "small-primary" : "text-button"}
+                className="text-button"
                 onClick={() => onTransition(action.status)}
               >
                 {action.label}
               </button>
             ))}
-            {!terminal ? (
-              <button className="text-button" onClick={onProgress}>
-                更新进度
-              </button>
-            ) : null}
             {task.progress_enabled ? (
               <button className="text-button" onClick={onHistory}>
                 进度历史
@@ -1070,6 +1076,6 @@ export function TaskDetailModal({
           </footer>
         ) : null}
       </div>
-    </Modal>
+    </TaskDrawer>
   );
 }

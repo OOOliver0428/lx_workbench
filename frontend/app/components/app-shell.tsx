@@ -19,6 +19,10 @@ import {
 } from "../changelog-unread";
 import { createWeeklyPreviewState, weeklyPreviewReducer } from "../weekly-preview";
 import { InlineNotice } from "./ui";
+import {
+  IconTarget, IconStack2, IconUsers, IconCheckbox, IconFileDescription,
+  IconCalendarWeek, IconSettings, IconShield, IconHistory,
+} from "@tabler/icons-react";
 import { AvatarImage } from "./avatar";
 import {
   ChevronLeft,
@@ -39,39 +43,46 @@ export type WorkspaceView =
   | "profile"
   | "admin";
 
+const navigationIcons = {
+  dashboard: IconTarget,
+  projects: IconStack2,
+  "department-works": IconUsers,
+  tasks: IconCheckbox,
+  records: IconFileDescription,
+  reports: IconCalendarWeek,
+  profile: IconSettings,
+  admin: IconShield,
+  changelog: IconHistory,
+};
+
 const navigation: Array<{
   id: WorkspaceView;
   label: string;
-  index: string;
   description: string;
 }> = [
-  { id: "dashboard", label: "作战台", index: "01", description: "进展、产出与节奏" },
-  { id: "projects", label: "项目", index: "02", description: "主数据与协作" },
+  { id: "dashboard", label: "作战台", description: "进展、产出与节奏" },
+  { id: "projects", label: "项目", description: "主数据与协作" },
   {
     id: "department-works",
     label: "部门工作",
-    index: "03",
     description: "部门事项与协作",
   },
-  { id: "tasks", label: "任务", index: "04", description: "推进与交付" },
-  { id: "records", label: "工作记录", index: "05", description: "个人工作沉淀" },
-  { id: "reports", label: "周报", index: "06", description: "生成、提交与审阅" },
+  { id: "tasks", label: "任务", description: "推进与交付" },
+  { id: "records", label: "工作记录", description: "个人工作沉淀" },
+  { id: "reports", label: "周报", description: "生成、提交与审阅" },
   {
     id: "profile",
     label: "个人设置",
-    index: "07",
     description: "头像与密码",
   },
   {
     id: "admin",
     label: "系统设置",
-    index: "08",
     description: "用户、标签与模型",
   },
   {
     id: "changelog",
     label: "更新日志",
-    index: "09",
     description: "产品变更与优化",
   },
 ];
@@ -192,6 +203,7 @@ export function AppShell({
       if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
         return;
       }
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
       if (!canAccessWorkspaceView(context, "records")) return;
       event.preventDefault();
       onViewChange("records");
@@ -259,7 +271,6 @@ export function AppShell({
           </button>
         </div>
         <nav className="primary-nav" aria-label="主导航" ref={navRef}>
-          <p className="nav-caption">工作空间</p>
           {navGlider ? (
             <span
               className="nav-glider"
@@ -270,38 +281,32 @@ export function AppShell({
               }}
             />
           ) : null}
-          {visibleNavigation.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              className={activeView === item.id ? "active" : ""}
-              onClick={() => onViewChange(item.id)}
-              aria-current={activeView === item.id ? "page" : undefined}
-              aria-label={
-                item.id === "changelog" && changelogUnread
-                  ? `${item.label}，有新更新`
-                  : item.label
-              }
-              title={`${item.label} · ${item.description}${item.id === "records" ? " · 快捷键 Alt+W" : ""}`}
-            >
-              <span className="nav-index">{item.index}</span>
-              <span>
-                <strong>
-                  {item.label}
-                  {item.id === "records" ? (
-                    <small className="nav-shortcut">Alt+W</small>
-                  ) : null}
-                </strong>
-                <small>{item.description}</small>
-              </span>
-              <i className="nav-arrow">
-                <ChevronRight size={15} />
-              </i>
-              {item.id === "changelog" && changelogUnread ? (
-                <i className="nav-dot" aria-hidden="true" />
-              ) : null}
-            </button>
-          ))}
+          {visibleNavigation.map((item) => {
+            const Icon = navigationIcons[item.id];
+            return (
+              <button
+                type="button"
+                key={item.id}
+                className={activeView === item.id ? "active" : ""}
+                onClick={() => onViewChange(item.id)}
+                aria-current={activeView === item.id ? "page" : undefined}
+                aria-label={
+                  item.id === "changelog" && changelogUnread
+                    ? `${item.label}，有新更新`
+                    : item.label
+                }
+                title={`${item.label} · ${item.description}${item.id === "records" ? " · 快捷键 Alt+W" : ""}`}
+              >
+                <Icon size={20} stroke={1.7} aria-hidden="true" />
+                <span>
+                  <strong>{item.label}</strong>
+                </span>
+                {item.id === "changelog" && changelogUnread ? (
+                  <i className="nav-dot" aria-hidden="true" />
+                ) : null}
+              </button>
+            );
+          })}
         </nav>
         <div className="sidebar-bottom">
           {canUseAi || canManageWeeklyReports ? (
@@ -313,11 +318,10 @@ export function AppShell({
               title="打开 AI 助手"
             >
               <span className="ai-orbit" aria-hidden="true">
-                <Sparkle size={16} />
+                <Sparkle size={20} />
               </span>
               <span>
                 <strong>AI 助手</strong>
-                <small>项目与工作智能辅助</small>
               </span>
             </button>
           ) : null}
@@ -352,7 +356,7 @@ export function AppShell({
           </div>
         </div>
       </aside>
-      <div className="workspace-main">
+      <div className="workspace-main" key={activeView}>
         {logoutError ? (
           <div className="workspace-alert">
             <InlineNotice tone="error">{logoutError}</InlineNotice>

@@ -182,9 +182,10 @@ test("keeps the API contract and AI secret boundary explicit", async () => {
   assert.match(appShell, /label:\s*"作战台"/);
   assert.match(appShell, /dashboard\.opportunity\.view/);
   assert.match(appShell, /settings\.users\.manage/);
-  assert.match(dashboardView, /商机进展状态，一屏看清/);
-  assert.match(dashboardView, /人在、产出在、进展在/);
-  assert.match(dashboardView, /跨周趋势与团队节奏/);
+  assert.match(dashboardView, /<h1>\{page\.label\}<\/h1>/);
+  for (const label of ["商机追踪", "工作管理", "周期总览"]) {
+    assert.ok(dashboardView.includes(`label: "${label}"`));
+  }
   assert.match(dashboardView, /api\.dashboard\.recordProgress/);
   assert.match(dashboardView, /dashboard\.opportunities/);
   assert.match(dashboardView, /dashboard\.opportunity\.progress/);
