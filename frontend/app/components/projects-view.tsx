@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { api, apiErrorMessage, ApiClientError } from "../api";
 import type {
@@ -17,9 +17,15 @@ import type {
 } from "../types";
 import { canManageProjectObject } from "../object-permissions";
 import { pinyinMatchAny } from "../pinyin";
+import { EntryDialog } from "./entry-dialog";
 import { AvatarImage } from "./avatar";
-import { ChevronRight, Close, Plus, Search } from "./icons";
-import { EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
+import { ChevronRight, Plus, Search } from "./icons";
+import { ActiveFilters, ListLoading, DetailDrawer, EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
+
+const projectStatuses: Record<string, string> = {
+  pending: "待确认", active: "进行中", paused: "已暂停",
+  completed: "已完成", archived: "已归档", rejected: "已驳回",
+};
 
 const transitionOptions: Record<ProjectStatus, ProjectStatus[]> = {
   pending: ["active", "rejected", "archived"],
@@ -57,7 +63,15 @@ export function ProjectsView({
   const [selected, setSelected] = useState<Project | null>(null);
   const [mergeOpen, setMergeOpen] = useState(false);
 
+  const request = useRef(0);
+  const hasFilters = Boolean(search.trim() || status);
+  function clearFilters() {
+    setSearch("");
+    setStatus("");
+  }
+
   const load = useCallback(async () => {
+    const version = ++request.current;
     setLoading(true);
     setError("");
     const keyword = search.trim();
@@ -88,17 +102,19 @@ export function ProjectsView({
           api.tags.list(),
           api.users.candidates(),
         ]);
+      if (request.current !== version) return;
       setProjects(projectRows);
       setAllProjects(allProjectRows);
       setServerMatches(serverMatchRows);
       setTags(tagRows);
       setUsers(userRows);
     } catch (caught) {
+      if (request.current !== version) return;
       setError(
         caught instanceof ApiClientError ? caught.message : "项目数据加载失败",
       );
     } finally {
-      setLoading(false);
+      if (request.current === version) setLoading(false);
     }
   }, [search, status]);
 
@@ -122,14 +138,25 @@ export function ProjectsView({
 
   useEffect(() => {
     const timeout = window.setTimeout(load, 180);
-    return () => window.clearTimeout(timeout);
+    return () => {
+      window.clearTimeout(timeout);
+      request.current += 1;
+    };
   }, [load]);
 
+  const [detailBusy, setDetailBusy] = useState(false);
+  const [openingId, setOpeningId] = useState("");
+  const detailRequest = useRef(0);
   async function openProject(id: string) {
+    const version = ++detailRequest.current;
+    setOpeningId(id);
     try {
-      setSelected(await api.projects.get(id));
+      const full = await api.projects.get(id);
+      if (detailRequest.current === version) setSelected(full);
     } catch (caught) {
-      setError(caught instanceof ApiClientError ? caught.message : "项目读取失败");
+      if (detailRequest.current === version) setError(apiErrorMessage(caught, "项目读取失败"));
+    } finally {
+      if (detailRequest.current === version) setOpeningId("");
     }
   }
 
@@ -156,10 +183,12 @@ export function ProjectsView({
           ) : null}
         </header>
 
-        <section className="toolbar">
+        <section className="toolbar directory-tools" aria-label="项目筛选">
           <label className="search-box">
             <span aria-hidden="true"><Search size={16} /></span>
             <input
+              type="search"
+              aria-label="搜索项目"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="搜索项目名称、编号或别名"
@@ -169,21 +198,22 @@ export function ProjectsView({
             <span>状态</span>
             <select value={status} onChange={(event) => setStatus(event.target.value)}>
               <option value="">全部状态</option>
-              <option value="pending">待确认</option>
-              <option value="active">进行中</option>
-              <option value="paused">已暂停</option>
-              <option value="completed">已完成</option>
-              <option value="archived">已归档</option>
-              <option value="rejected">已驳回</option>
+              {Object.entries(projectStatuses).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
           </label>
           <div className="toolbar-meta">
-            <strong>{visibleProjects.length}</strong>
+            <strong>{loading ? "…" : visibleProjects.length}</strong>
             <span>个项目</span>
           </div>
         </section>
 
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
+        <ActiveFilters reset={clearFilters} filters={[
+          { label: search.trim(), clear: () => setSearch("") },
+          { label: projectStatuses[status] || "", clear: () => setStatus("") },
+        ]} />
+        {error && <InlineNotice tone="error">{error} <button className="text-button" onClick={() => void load()}>重新加载</button></InlineNotice>}
 
         <section className="data-surface">
           <div className="project-table table-head">
@@ -195,16 +225,15 @@ export function ProjectsView({
             <span />
           </div>
           {loading ? (
-            <div className="list-loading">
-              <i />
-              <span>正在载入项目…</span>
-            </div>
+            <ListLoading label="正在载入项目" />
           ) : visibleProjects.length ? (
-            <div className="table-body">
+            <div className="table-body directory-results">
               {visibleProjects.map((project) => (
                 <button
                   className="project-table project-row"
                   key={project.id}
+                  aria-haspopup="dialog"
+                  aria-busy={openingId === project.id}
                   onClick={() => openProject(project.id)}
                 >
                   <span className="project-identity">
@@ -245,10 +274,13 @@ export function ProjectsView({
                 </button>
               ))}
             </div>
-          ) : (
+          ) : !error && (
             <EmptyState
-              title="还没有符合条件的项目"
-              description="调整筛选条件，或创建第一个项目。"
+              filtered={hasFilters}
+              title={hasFilters ? "没有匹配的项目" : "暂无项目"}
+              description={hasFilters ? "清除筛选后查看全部项目。" : canCreate ? "创建项目，安排任务和工作记录。" : "当前没有可查看的项目。"}
+              action={hasFilters ? { label: "清除筛选", onClick: clearFilters } :
+                canCreate ? { label: "新建项目", onClick: () => setCreateOpen(true) } : undefined}
             />
           )}
         </section>
@@ -274,28 +306,42 @@ export function ProjectsView({
         />
       ) : null}
 
-      {selected ? (
-        <ProjectDetailDrawer
-          project={selected}
-          projects={projects}
-          tags={tags}
-          users={users}
-          canManage={canManageProjectObject(canEdit, currentUser, selected)}
-          canRename={
-            canEdit || selected.owner_id === currentUser.id
-          }
-          canMerge={
-            canManageProjectObject(canEdit, currentUser, selected) &&
-            ["team_leader", "system_admin", "super_admin"].includes(
-              currentUser.role,
-            ) &&
-            selected.status !== "merged"
-          }
-          onClose={() => setSelected(null)}
-          onChanged={refreshSelected}
-          onMerge={() => setMergeOpen(true)}
-        />
-      ) : null}
+      {(openingId || selected) && (
+        <DetailDrawer
+          title="项目详情"
+          wide
+          busy={detailBusy}
+          onClose={() => {
+            detailRequest.current += 1;
+            setOpeningId("");
+            setSelected(null);
+          }}
+        >
+          {selected ? (
+            <ProjectInspector
+              project={selected}
+              projects={allProjects}
+              tags={tags}
+              users={users}
+              canManage={canManageProjectObject(canEdit, currentUser, selected)}
+              canRename={
+                canEdit || selected.owner_id === currentUser.id
+              }
+              canMerge={
+                canManageProjectObject(canEdit, currentUser, selected) &&
+                ["team_leader", "system_admin", "super_admin"].includes(
+                  currentUser.role,
+                ) &&
+                selected.status !== "merged"
+              }
+              busy={detailBusy}
+              setBusy={setDetailBusy}
+              onChanged={refreshSelected}
+              onMerge={() => setMergeOpen(true)}
+            />
+          ) : <ListLoading label="正在载入项目详情" stacked />}
+        </DetailDrawer>
+      )}
 
       {selected && mergeOpen ? (
         <ProjectMergeModal
@@ -352,14 +398,26 @@ function ProjectCreateModal({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  async function checkDuplicates() {
-    if (name.trim().length < 2) return;
-    try {
-      setDuplicates(await api.projects.duplicates(name.trim()));
-    } catch {
-      setDuplicates([]);
-    }
-  }
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const plannedDays = 1 + (Date.parse(endDate) - Date.parse(startDate)) / 86_400_000;
+
+  useEffect(() => {
+    const query = name.trim();
+    if (query.length < 2) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      api.projects.duplicates(query).then((items) => {
+        if (!stale) setDuplicates(items);
+      }).catch(() => {
+        // Creation also checks for duplicate names on the server.
+      });
+    }, 400);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [name]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -404,133 +462,135 @@ function ProjectCreateModal({
   }
 
   return (
-    <Modal
-      title={creationDraft ? "从商机创建关联项目" : "建立项目主数据"}
-      eyebrow={creationDraft ? "CREATE & LINK PROJECT" : "NEW PROJECT"}
+    <EntryDialog
+      kind="project"
+      title={creationDraft ? "从商机创建关联项目" : "新建项目"}
+      action={creationDraft ? "创建并关联项目" : "创建项目"}
+      pending={submitting}
+      error={error}
       onClose={onClose}
-      wide
+      onSubmit={submit}
     >
-      <form className="modal-form" onSubmit={submit}>
-        {creationDraft ? (
-          <InlineNotice tone="info">
-            商机 {creationDraft.opportunity_code} 已带入；创建成功后将自动建立唯一关联。
-          </InlineNotice>
+      {creationDraft ? (
+        <InlineNotice tone="info">
+          商机 {creationDraft.opportunity_code} 将在创建后自动关联。
+        </InlineNotice>
+      ) : null}
+      <div className="form-grid">
+        <label className="field field-span-two">
+          <span>项目名称 *</span>
+          <input
+            name="name"
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+              setDuplicates([]);
+              setAllowSimilar(false);
+              setError("");
+            }}
+            placeholder="例如，华东区域数据平台二期"
+            required
+            autoFocus
+          />
+        </label>
+        {duplicates.length ? (
+          <div className="duplicate-panel field-span-two">
+            <strong>发现可能重复的项目</strong>
+            {duplicates.slice(0, 3).map((candidate) => (
+              <div key={`${candidate.project_id}-${candidate.match_type}`}>
+                <span>{candidate.name}</span>
+                <small>
+                  {candidate.code} · 相似度{" "}
+                  {Math.round(candidate.similarity * 100)}%
+                </small>
+              </div>
+            ))}
+            <label>
+              <input
+                type="checkbox"
+                checked={allowSimilar}
+                onChange={(event) => setAllowSimilar(event.target.checked)}
+              />
+              已确认不是同一项目，仍然创建
+            </label>
+          </div>
         ) : null}
-        <div className="form-grid">
-          <label className="field field-span-two">
-            <span>项目标准名称 *</span>
-            <input
-              name="name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              onBlur={checkDuplicates}
-              placeholder="使用团队能够长期识别的正式名称"
-              required
-              autoFocus
-            />
-          </label>
-          {duplicates.length ? (
-            <div className="duplicate-panel field-span-two">
-              <strong>发现可能重复的项目</strong>
-              {duplicates.slice(0, 3).map((candidate) => (
-                <div key={`${candidate.project_id}-${candidate.match_type}`}>
-                  <span>{candidate.name}</span>
-                  <small>
-                    {candidate.code} · 相似度{" "}
-                    {Math.round(candidate.similarity * 100)}%
-                  </small>
-                </div>
-              ))}
-              <label>
-                <input
-                  type="checkbox"
-                  checked={allowSimilar}
-                  onChange={(event) => setAllowSimilar(event.target.checked)}
-                />
-                已确认不是同一项目，仍然创建
-              </label>
-            </div>
-          ) : null}
-          <label className="field field-span-two">
-            <span>项目说明</span>
-            <textarea
-              name="description"
-              rows={4}
-              defaultValue={creationDraft?.description ?? ""}
-              placeholder="说明项目目标、范围和关键背景"
-            />
-          </label>
-          <label className="field">
-            <span>上级项目</span>
-            <select name="parent_project_id">
-              <option value="">无，作为一级项目</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>项目负责人</span>
-            <select
-              name="owner_id"
-              value={ownerId}
-              onChange={(event) => setOwnerId(event.target.value)}
-              required={currentUser.role === "super_admin"}
-            >
-              {currentUser.role === "super_admin" ? (
-                <option value="" disabled>
-                  请选择项目负责人
-                </option>
-              ) : (
-                <option value="">由我负责</option>
-              )}
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>计划开始</span>
-            <input name="planned_start_date" type="date" />
-          </label>
-          <label className="field">
-            <span>计划结束</span>
-            <input name="planned_end_date" type="date" />
-          </label>
-          <fieldset className="tag-options field-span-two">
+        <label className="field field-span-two">
+          <span>项目说明</span>
+          <textarea
+            name="description"
+            rows={2}
+            defaultValue={creationDraft?.description ?? ""}
+            placeholder="说明项目目标、范围和关键背景"
+          />
+        </label>
+        <label className="field">
+          <span>上级项目</span>
+          <select name="parent_project_id">
+            <option value="">无，作为一级项目</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>项目负责人{currentUser.role === "super_admin" && " *"}</span>
+          <select
+            name="owner_id"
+            value={ownerId}
+            onChange={(event) => setOwnerId(event.target.value)}
+            required={currentUser.role === "super_admin"}
+          >
+            {currentUser.role === "super_admin" ? (
+              <option value="" disabled>
+                请选择项目负责人
+              </option>
+            ) : (
+              <option value="">由我负责</option>
+            )}
+            {users.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.display_name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>计划开始</span>
+          <input name="planned_start_date" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+        </label>
+        <label className="field">
+          <span>
+            计划结束
+            {plannedDays > 0 && <small className="entry-duration" key={plannedDays}>含首尾共 {plannedDays} 天</small>}
+          </span>
+          <input
+            name="planned_end_date"
+            type="date"
+            min={startDate || undefined}
+            value={endDate}
+            onChange={(event) => setEndDate(event.target.value)}
+          />
+        </label>
+        {tags.length > 0 && (
+          <fieldset className="entry-tags field-span-two">
             <legend>项目标签</legend>
             {tags.map((tag) => (
-              <label key={tag.id}>
+              <label key={tag.id} title={tag.description || undefined}>
                 <input type="checkbox" name="tag_ids" value={tag.id} />
                 <span>{tag.name}</span>
-                <small>{tag.description}</small>
               </label>
             ))}
           </fieldset>
-        </div>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting
-              ? "正在创建…"
-              : creationDraft
-                ? "创建并关联项目"
-                : "创建项目"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+        )}
+      </div>
+    </EntryDialog>
   );
 }
 
-function ProjectDetailDrawer({
+function ProjectInspector({
   project,
   projects,
   tags,
@@ -538,7 +598,8 @@ function ProjectDetailDrawer({
   canManage,
   canRename,
   canMerge,
-  onClose,
+  busy,
+  setBusy,
   onChanged,
   onMerge,
 }: {
@@ -549,12 +610,32 @@ function ProjectDetailDrawer({
   canManage: boolean;
   canRename: boolean;
   canMerge: boolean;
-  onClose: () => void;
+  busy: boolean;
+  setBusy: (value: boolean) => void;
   onChanged: () => Promise<void>;
   onMerge: () => void;
 }) {
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [change, setChange] = useState<"alias" | ProjectStatus | null>(null);
+  const [changeError, setChangeError] = useState("");
+
+  async function submitChange(event: FormEvent<HTMLFormElement>) {
+    if (!change) return;
+    const value = String(new FormData(event.currentTarget).get("value")).trim();
+    setBusy(true);
+    setChangeError("");
+    try {
+      if (change === "alias") await api.projects.addAlias(project.id, project.revision, value);
+      else await api.projects.transition(project.id, project.revision, change, value);
+      setChange(null);
+      await onChanged();
+    } catch (caught) {
+      setChangeError(apiErrorMessage(caught, "项目更新失败"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(project.name);
   const currentMembers = project.members.filter((member) => !member.left_at);
@@ -594,190 +675,229 @@ function ProjectDetailDrawer({
   }
 
   return (
-    <div className="drawer-backdrop" onMouseDown={onClose}>
-      <aside
-        className="detail-drawer"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header className="detail-header">
-          <div>
-            <p className="eyebrow">{project.code}</p>
-            {renaming ? (
-              <div className="project-rename-row">
-                <input
-                  value={renameValue}
-                  onChange={(event) => setRenameValue(event.target.value)}
-                  maxLength={200}
-                  autoFocus
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      void submitRename();
-                    }
-                    if (event.key === "Escape") {
-                      setRenaming(false);
-                      setRenameValue(project.name);
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="primary-button"
-                  disabled={busy || !renameValue.trim()}
-                  onClick={() => void submitRename()}
-                >
-                  保存
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={busy}
-                  onClick={() => {
+    <div className="project-inspector">
+      <header className="detail-header">
+        <div>
+          <p className="eyebrow">{project.code}</p>
+          {renaming ? (
+            <div className="project-rename-row">
+              <input
+                value={renameValue}
+                onChange={(event) => setRenameValue(event.target.value)}
+                maxLength={200}
+                autoFocus
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void submitRename();
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
                     setRenaming(false);
                     setRenameValue(project.name);
-                  }}
-                >
-                  取消
-                </button>
-              </div>
-            ) : (
-              <div className="project-title-row">
-                <h2>{project.name}</h2>
-                {canRename ? (
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => {
-                      setRenameValue(project.name);
-                      setRenaming(true);
-                    }}
-                  >
-                    重命名
-                  </button>
-                ) : null}
-              </div>
-            )}
-          </div>
-          <button className="icon-button" onClick={onClose} aria-label="关闭">
-            <Close size={14} />
-          </button>
-        </header>
-        <div className="detail-status-line">
-          <StatusBadge status={project.status} />
-          {project.tags.map((tag) => (
-            <span className={`tag tag-${tag.name}`} key={tag.id}>
-              {tag.name}
-            </span>
-          ))}
-        </div>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <div className="detail-scroll">
-          <section className="detail-section">
-            <h3>项目概览</h3>
-            <p className="project-description">
-              {project.description || "暂未填写项目说明。"}
-            </p>
-            <dl className="detail-grid">
-              <div>
-                <dt>负责人</dt>
-                <dd>
-                  {users.find((user) => user.id === project.owner_id)
-                    ?.display_name ?? "未知"}
-                </dd>
-              </div>
-              <div>
-                <dt>上级项目</dt>
-                <dd>
-                  {projects.find((item) => item.id === project.parent_project_id)
-                    ?.name ?? "一级项目"}
-                </dd>
-              </div>
-              <div>
-                <dt>计划开始</dt>
-                <dd>{project.planned_start_date ?? "未设置"}</dd>
-              </div>
-              <div>
-                <dt>计划结束</dt>
-                <dd>{project.planned_end_date ?? "未设置"}</dd>
-              </div>
-            </dl>
-          </section>
-
-          <section className="detail-section">
-            <div className="section-heading">
-              <h3>状态流转</h3>
-              <small>当前版本 #{project.revision}</small>
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="primary-button"
+                disabled={busy || !renameValue.trim()}
+                onClick={() => void submitRename()}
+              >
+                保存
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy}
+                onClick={() => {
+                  setRenaming(false);
+                  setRenameValue(project.name);
+                }}
+              >
+                取消
+              </button>
             </div>
-            <div className="action-chip-list">
-              {canManage
-                ? transitionOptions[project.status].map((target) => (
+          ) : (
+            <div className="project-title-row">
+              <h2>{project.name}</h2>
+              {canRename ? (
                 <button
-                  key={target}
-                  disabled={busy}
+                  type="button"
+                  className="text-button"
                   onClick={() => {
-                    const requiresReason = [
-                      "paused",
-                      "completed",
-                      "archived",
-                      "rejected",
-                    ].includes(target);
-                    const reason = requiresReason
-                      ? window.prompt("请填写本次状态变更原因")
-                      : "";
-                    if (requiresReason && !reason) return;
-                    mutate(() =>
-                      api.projects.transition(
-                        project.id,
-                        project.revision,
-                        target,
-                        reason || undefined,
-                      ),
-                    );
+                    setRenameValue(project.name);
+                    setRenaming(true);
                   }}
                 >
-                  转为 <StatusBadge status={target} />
+                  重命名
                 </button>
-                  ))
-                : null}
-              {canManage && !transitionOptions[project.status].length ? (
-                <small className="muted">当前状态没有可执行的下一步。</small>
-              ) : !canManage ? (
-                <small className="muted">当前账号只有项目查看权限。</small>
               ) : null}
             </div>
-          </section>
+          )}
+        </div>
+      </header>
+      <div className="detail-status-line">
+        <StatusBadge status={project.status} />
+        {project.tags.map((tag) => (
+          <span className={`tag tag-${tag.name}`} key={tag.id}>
+            {tag.name}
+          </span>
+        ))}
+      </div>
+      {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
+      <div className="detail-scroll">
+        <section className="detail-section">
+          <h3>项目概览</h3>
+          <p className="project-description">
+            {project.description || "暂未填写项目说明。"}
+          </p>
+          <dl className="detail-grid">
+            <div>
+              <dt>负责人</dt>
+              <dd>
+                {users.find((user) => user.id === project.owner_id)
+                  ?.display_name ?? "未知"}
+              </dd>
+            </div>
+            <div>
+              <dt>上级项目</dt>
+              <dd>
+                {projects.find((item) => item.id === project.parent_project_id)
+                  ?.name ?? "一级项目"}
+              </dd>
+            </div>
+            <div>
+              <dt>计划开始</dt>
+              <dd>{project.planned_start_date ?? "未设置"}</dd>
+            </div>
+            <div>
+              <dt>计划结束</dt>
+              <dd>{project.planned_end_date ?? "未设置"}</dd>
+            </div>
+          </dl>
+        </section>
 
-          <section className="detail-section">
-            <div className="section-heading">
-              <h3>项目成员</h3>
-              <small>{currentMembers.length} 人</small>
+        <section className="detail-section">
+          <div className="section-heading">
+            <h3>状态流转</h3>
+            <small>当前版本 #{project.revision}</small>
+          </div>
+          <div className="action-chip-list">
+            {canManage
+              ? transitionOptions[project.status].map((target) => (
+              <button
+                key={target}
+                disabled={busy}
+                onClick={() => {
+                  const requiresReason = [
+                    "paused",
+                    "completed",
+                    "archived",
+                    "rejected",
+                  ].includes(target);
+                  if (requiresReason) {
+                    setChangeError("");
+                    setChange(target);
+                  } else {
+                    mutate(() => api.projects.transition(project.id, project.revision, target));
+                  }
+                }}
+              >
+                转为 <StatusBadge status={target} />
+              </button>
+                ))
+              : null}
+            {canManage && !transitionOptions[project.status].length ? (
+              <small className="muted">当前状态没有可执行的下一步。</small>
+            ) : !canManage ? (
+              <small className="muted">当前账号只有项目查看权限。</small>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="detail-section">
+          <div className="section-heading">
+            <h3>项目成员</h3>
+            <small>{currentMembers.length} 人</small>
+          </div>
+          <div className="people-list">
+            {currentMembers.map((member) => (
+              <div key={member.user_id}>
+                <AvatarImage
+                  avatarKey={member.avatar_key}
+                  displayName={member.display_name}
+                  decorative
+                />
+                <span>
+                  <strong>{member.display_name}</strong>
+                  <small>
+                    {member.role === "owner" ? "项目负责人" : "项目成员"}
+                  </small>
+                </span>
+              </div>
+            ))}
+          </div>
+          {canManage && unusedUsers.length ? (
+            <label className="inline-adder">
+              <select defaultValue="">
+                <option value="" disabled>
+                  选择要加入的成员
+                </option>
+                {unusedUsers.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.display_name}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="secondary-button"
+                disabled={busy}
+                onClick={(event) => {
+                  const select = event.currentTarget
+                    .previousElementSibling as HTMLSelectElement;
+                  if (!select.value) return;
+                  mutate(() =>
+                    api.projects.addMember(
+                      project.id,
+                      project.revision,
+                      select.value,
+                    ),
+                  );
+                }}
+              >
+                添加
+              </button>
+            </label>
+          ) : null}
+        </section>
+
+        <section className="detail-section">
+          <h3>标签与别名</h3>
+          <div className="meta-lines">
+            <div>
+              <span>标签</span>
+              <strong>
+                {project.tags.map((tag) => tag.name).join("、") || "无"}
+              </strong>
             </div>
-            <div className="people-list">
-              {currentMembers.map((member) => (
-                <div key={member.user_id}>
-                  <AvatarImage
-                    avatarKey={member.avatar_key}
-                    displayName={member.display_name}
-                    decorative
-                  />
-                  <span>
-                    <strong>{member.display_name}</strong>
-                    <small>
-                      {member.role === "owner" ? "项目负责人" : "项目成员"}
-                    </small>
-                  </span>
-                </div>
-              ))}
+            <div>
+              <span>别名</span>
+              <strong>
+                {project.aliases.map((alias) => alias.value).join("、") || "无"}
+              </strong>
             </div>
-            {canManage && unusedUsers.length ? (
+          </div>
+          {canManage ? <div className="compact-adders">
+            {unusedTags.length ? (
               <label className="inline-adder">
                 <select defaultValue="">
                   <option value="" disabled>
-                    选择要加入的成员
+                    追加标签
                   </option>
-                  {unusedUsers.map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.display_name}
+                  {unusedTags.map((tag) => (
+                    <option key={tag.id} value={tag.id}>
+                      {tag.name}
                     </option>
                   ))}
                 </select>
@@ -789,7 +909,7 @@ function ProjectDetailDrawer({
                       .previousElementSibling as HTMLSelectElement;
                     if (!select.value) return;
                     mutate(() =>
-                      api.projects.addMember(
+                      api.projects.addTag(
                         project.id,
                         project.revision,
                         select.value,
@@ -801,97 +921,56 @@ function ProjectDetailDrawer({
                 </button>
               </label>
             ) : null}
-          </section>
+            <button
+              className="text-button"
+              disabled={busy}
+              onClick={() => {
+                setChangeError("");
+                setChange("alias");
+              }}
+            >
+              <Plus size={13} /> 添加别名
+            </button>
+          </div> : null}
+        </section>
 
+        {canMerge ? (
           <section className="detail-section">
-            <h3>标签与别名</h3>
-            <div className="meta-lines">
-              <div>
-                <span>标签</span>
-                <strong>
-                  {project.tags.map((tag) => tag.name).join("、") || "无"}
-                </strong>
-              </div>
-              <div>
-                <span>别名</span>
-                <strong>
-                  {project.aliases.map((alias) => alias.value).join("、") || "无"}
-                </strong>
-              </div>
+            <div className="section-heading">
+              <h3>合并项目</h3>
+              <small>仅团队负责人和管理员可执行</small>
             </div>
-            {canManage ? <div className="compact-adders">
-              {unusedTags.length ? (
-                <label className="inline-adder">
-                  <select defaultValue="">
-                    <option value="" disabled>
-                      追加标签
-                    </option>
-                    {unusedTags.map((tag) => (
-                      <option key={tag.id} value={tag.id}>
-                        {tag.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    className="secondary-button"
-                    disabled={busy}
-                    onClick={(event) => {
-                      const select = event.currentTarget
-                        .previousElementSibling as HTMLSelectElement;
-                      if (!select.value) return;
-                      mutate(() =>
-                        api.projects.addTag(
-                          project.id,
-                          project.revision,
-                          select.value,
-                        ),
-                      );
-                    }}
-                  >
-                    添加
-                  </button>
-                </label>
-              ) : null}
-              <button
-                className="text-button"
-                disabled={busy}
-                onClick={() => {
-                  const value = window.prompt("输入新的项目别名");
-                  if (!value?.trim()) return;
-                  mutate(() =>
-                    api.projects.addAlias(
-                      project.id,
-                      project.revision,
-                      value.trim(),
-                    ),
-                  );
-                }}
-              >
-                <Plus size={13} /> 添加别名
-              </button>
-            </div> : null}
+            <p className="project-description">
+              先预览会被迁移的数据，再使用来源与目标项目的最新版本确认合并。
+            </p>
+            <button
+              className="secondary-button"
+              disabled={busy}
+              onClick={onMerge}
+            >
+              预览并合并
+            </button>
           </section>
-
-          {canMerge ? (
-            <section className="detail-section">
-              <div className="section-heading">
-                <h3>合并项目</h3>
-                <small>仅团队负责人和管理员可执行</small>
-              </div>
-              <p className="project-description">
-                先预览会被迁移的数据，再使用来源与目标项目的最新版本确认合并。
-              </p>
-              <button
-                className="secondary-button"
-                disabled={busy}
-                onClick={onMerge}
-              >
-                预览并合并
-              </button>
-            </section>
-          ) : null}
-        </div>
-      </aside>
+        ) : null}
+      </div>
+      {change && (
+        <EntryDialog
+          kind="project"
+          compact
+          title={change === "alias" ? "添加项目别名" : "变更项目状态"}
+          action={change === "alias" ? "添加别名" : "确认变更"}
+          pending={busy}
+          error={changeError}
+          onClose={() => setChange(null)}
+          onSubmit={submitChange}
+        >
+          <div>{project.name} {change !== "alias" && <> → <StatusBadge status={change} /></>}</div>
+          <label className="field">
+            <span>{change === "alias" ? "新别名" : "变更原因"} *</span>
+            {change === "alias" ? <input name="value" required /> : <textarea name="value" rows={3} required />}
+          </label>
+        </EntryDialog>
+      )}
     </div>
   );
 }
@@ -965,7 +1044,7 @@ function ProjectMergeModal({
   }
 
   return (
-    <Modal title="预览并确认项目合并" eyebrow="MERGE PROJECT" onClose={onClose} wide>
+    <Modal layered title="预览并确认项目合并" eyebrow="MERGE PROJECT" onClose={onClose} wide>
       <form className="modal-form" onSubmit={submit}>
         <div className="form-grid">
           <label className="field">

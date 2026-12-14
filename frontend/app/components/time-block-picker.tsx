@@ -3,6 +3,10 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import type { TimeBlock } from "../types";
+import { availableStarts, clampMinute, formatMinute, normalizeBlocks, SLOT_MINUTES, snap } from "../time-blocks";
+import { useEntryChange } from "./entry-dialog";
+
+export { formatMinute };
 
 /**
  * TimeBlockPicker —— 时间块圈选组件
@@ -19,7 +23,7 @@ import type { TimeBlock } from "../types";
 export type { TimeBlock };
 
 const DAY_MINUTES = 24 * 60;
-const SLOT_MINUTES = 30;
+
 const LONG_PRESS_MS = 260;
 const CANCEL_MOVE_PX = 10;
 const EDGE_PX = 7;
@@ -41,42 +45,9 @@ interface DragState {
   longPressTimer: number | null;
 }
 
-function clampMinute(value: number, rangeStart: number, rangeEnd: number) {
-  return Math.min(rangeEnd, Math.max(rangeStart, value));
-}
-
-function snap(minute: number) {
-  return Math.round(minute / SLOT_MINUTES) * SLOT_MINUTES;
-}
-
-export function formatMinute(minute: number) {
-  const h = Math.floor(minute / 60);
-  const m = minute % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-}
-
-function normalize(blocks: TimeBlock[], rangeStart: number, rangeEnd: number) {
-  const sorted = blocks
-    .map((block) => ({
-      start: clampMinute(snap(block.start), rangeStart, rangeEnd),
-      end: clampMinute(snap(block.end), rangeStart, rangeEnd),
-    }))
-    .filter((block) => block.end - block.start >= SLOT_MINUTES)
-    .sort((a, b) => a.start - b.start);
-  const merged: TimeBlock[] = [];
-  for (const block of sorted) {
-    const last = merged[merged.length - 1];
-    if (last && block.start <= last.end) {
-      last.end = Math.max(last.end, block.end);
-    } else {
-      merged.push({ ...block });
-    }
-  }
-  return merged;
-}
-
 export function TimeBlockPicker({
   name = "time",
+  required = false,
   defaultBlocks = [],
   occupiedBlocks = [],
   rangeStart = 0,
@@ -85,6 +56,7 @@ export function TimeBlockPicker({
 }: {
   /** 隐藏字段名前缀：生成 `${name}_hours` / `${name}_blocks` */
   name?: string;
+  required?: boolean;
   defaultBlocks?: TimeBlock[];
   /** 当天已占用区间（仅灰显提示，不拦截拖拽与重叠保存） */
   occupiedBlocks?: TimeBlock[];
@@ -93,30 +65,39 @@ export function TimeBlockPicker({
   rangeEnd?: number;
   onChange?: (blocks: TimeBlock[], totalMinutes: number) => void;
 }) {
+  const changed = useEntryChange();
   const trackRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const [blocks, setBlocks] = useState<TimeBlock[]>(() =>
-    normalize(defaultBlocks, rangeStart, rangeEnd),
+    normalizeBlocks(defaultBlocks, rangeStart, rangeEnd),
   );
   const [draft, setDraft] = useState<TimeBlock | null>(null);
   const [dragging, setDragging] = useState(false);
 
+  const starts = availableStarts(blocks, rangeStart, rangeEnd);
   const slotCount = (rangeEnd - rangeStart) / SLOT_MINUTES;
   const totalMinutes = useMemo(
     () => blocks.reduce((sum, block) => sum + (block.end - block.start), 0),
     [blocks],
   );
 
+  // During a drag, show the union so crossing an existing block never inflates the preview.
+  const previewMinutes = dragging
+    ? normalizeBlocks(draft ? [...blocks, draft] : blocks, rangeStart, rangeEnd)
+        .reduce((sum, block) => sum + block.end - block.start, 0)
+    : totalMinutes;
+
   const commit = useCallback(
     (next: TimeBlock[]) => {
-      const merged = normalize(next, rangeStart, rangeEnd);
+      const merged = normalizeBlocks(next, rangeStart, rangeEnd);
+      changed();
       setBlocks(merged);
       onChange?.(
         merged,
         merged.reduce((sum, block) => sum + (block.end - block.start), 0),
       );
     },
-    [onChange, rangeEnd, rangeStart],
+    [changed, onChange, rangeEnd, rangeStart],
   );
 
   /** 指针横坐标 → 所在槽位的起始分钟（相对 rangeStart 的偏移换算） */
@@ -301,6 +282,23 @@ export function TimeBlockPicker({
 
   return (
     <div className={`time-block-picker${dragging ? " is-dragging" : ""}`}>
+      <div className="time-tools">
+        <span className="tbp-total" aria-live="polite">
+          <strong key={dragging ? "drag" : totalMinutes}>共 {previewMinutes / 60} 小时</strong>
+        </span>
+        {[[540, 720], [840, 1080]].map(([start, end]) =>
+          start >= rangeStart && end <= rangeEnd ? (
+            <button
+              key={start}
+              type="button"
+              disabled={blocks.some((block) => block.start <= start && block.end >= end)}
+              onClick={() => commit([...blocks, { start, end }])}
+            >
+              + {formatMinute(start)}–{formatMinute(end)}
+            </button>
+          ) : null,
+        )}
+      </div>
       <div className="tbp-ruler" aria-hidden="true">
         {hourTicks.map((tick) =>
           tick < rangeEnd ? (
@@ -376,16 +374,29 @@ export function TimeBlockPicker({
           </div>
         ) : null}
         {!blocks.length && !draft ? (
-          <em className="tbp-hint">按住并拖动，圈选工作时间段（最小 0.5h）</em>
+          <em className="tbp-hint">拖选时段，或在下方选择开始时间</em>
         ) : null}
       </div>
       <div className="tbp-summary">
-        <span className={`tbp-total${totalMinutes ? "" : " is-empty"}`}>
-          合计 {totalMinutes ? (totalMinutes / 60).toFixed(1).replace(/\.0$/, "") : "0"}h
-        </span>
         {blocks.map((block, index) => (
-          <span className="tbp-chip" key={`${block.start}-${block.end}`}>
-            {formatMinute(block.start)}–{formatMinute(block.end)}
+          <span className="tbp-chip" key={index}>
+            {(["start", "end"] as const).map((edge) => (
+              <select
+                key={edge}
+                aria-label={`第${index + 1}段${edge === "start" ? "开始" : "结束"}时间`}
+                value={block[edge]}
+                onChange={(event) => {
+                  const next = { ...block, [edge]: Number(event.target.value) };
+                  commit(blocks.map((item, i) => i === index ? next : item));
+                }}
+              >
+                {Array.from({ length: slotCount + 1 }, (_, i) => rangeStart + i * SLOT_MINUTES)
+                  .filter((minute) => edge === "start"
+                    ? minute < block.end && minute >= (blocks[index - 1]?.end ?? rangeStart)
+                    : minute > block.start && minute <= (blocks[index + 1]?.start ?? rangeEnd))
+                  .map((minute) => <option key={minute} value={minute}>{formatMinute(minute)}</option>)}
+              </select>
+            ))}
             <button
               type="button"
               aria-label={`删除 ${formatMinute(block.start)} 到 ${formatMinute(block.end)} 的时间块`}
@@ -395,6 +406,21 @@ export function TimeBlockPicker({
             </button>
           </span>
         ))}
+        {starts.length > 0 && (
+          <select
+            className="time-start"
+            aria-label="添加工作时段"
+            required={required && !blocks.length}
+            value=""
+            onChange={(event) => {
+              const start = Number(event.target.value);
+              commit([...blocks, { start, end: start + SLOT_MINUTES }]);
+            }}
+          >
+            <option value="" disabled>{blocks.length ? "+ 添加时段" : "+ 选择开始时间"}</option>
+            {starts.map((minute) => <option key={minute} value={minute}>{formatMinute(minute)}</option>)}
+          </select>
+        )}
         {blocks.length ? (
           <button
             type="button"

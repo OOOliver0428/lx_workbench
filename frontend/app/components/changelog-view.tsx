@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmation } from "./confirmation";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiClientError } from "../api";
@@ -76,6 +78,7 @@ export function ChangelogView({
   canManage: boolean;
   currentUserId: string;
 }) {
+  const ask = useConfirmation();
   const [entries, setEntries] = useState<ChangelogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -163,7 +166,10 @@ export function ChangelogView({
   }
 
   async function removeEntry(entry: ChangelogEntry) {
-    if (!window.confirm(`确认删除更新日志「${entry.title}」？`)) return;
+    if (!(await ask({
+      title: "删除更新日志？", detail: `「${entry.title}」将从更新日志中移除。`,
+      action: "删除日志", destructive: true,
+    }))) return;
     setDeletingId(entry.id);
     setError("");
     try {

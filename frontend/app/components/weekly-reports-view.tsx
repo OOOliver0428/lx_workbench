@@ -1,9 +1,11 @@
 "use client";
 
+import { useConfirmation } from "./confirmation";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiClientError } from "../api";
 import type { TeamWeeklySummary, WeeklyReport } from "../types";
-import { EmptyState, InlineNotice } from "./ui";
+import { ListLoading, EmptyState, InlineNotice } from "./ui";
 
 type WeeklyReportTab = "mine" | "team";
 
@@ -14,6 +16,9 @@ export function WeeklyReportsView({
   canManage: boolean;
   canViewTeamReports: boolean;
 }) {
+  const ask = useConfirmation();
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [tab, setTab] = useState<WeeklyReportTab>("mine");
   const [ownReports, setOwnReports] = useState<WeeklyReport[]>([]);
   const [teamReports, setTeamReports] = useState<TeamWeeklySummary[]>([]);
@@ -25,6 +30,8 @@ export function WeeklyReportsView({
   const [message, setMessage] = useState("");
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
     try {
       const [own, team] = await Promise.all([
         api.weeklyReports.list(),
@@ -46,9 +53,12 @@ export function WeeklyReportsView({
       );
       setError("");
     } catch (caught) {
+      setLoadFailed(true);
       setError(
         caught instanceof ApiClientError ? caught.message : "周报数据加载失败",
       );
+    } finally {
+      setLoading(false);
     }
   }, [canViewTeamReports]);
 
@@ -93,7 +103,7 @@ export function WeeklyReportsView({
     );
     if (
       current &&
-      !window.confirm("重新生成会覆盖本周当前草稿，已提交版本仍会保留。是否继续？")
+      !(await ask({ title: "重新生成本周周报？", detail: "当前草稿将被覆盖，已提交版本仍会保留。", action: "重新生成" }))
     ) {
       return;
     }
@@ -145,7 +155,7 @@ export function WeeklyReportsView({
     const overwriteConfirmed = Boolean(selectedOwnReport.submitted_at);
     if (
       overwriteConfirmed &&
-      !window.confirm("该周已有已提交版本，本次提交将更新正式版本。是否继续？")
+      !(await ask({ title: "更新已提交的周报？", detail: "本次提交会替换该周的正式版本。", action: "更新周报" }))
     ) {
       return;
     }
@@ -186,7 +196,7 @@ export function WeeklyReportsView({
         {tab === "mine" && canManage ? (
           <button
             className="primary-button"
-            disabled={busy}
+            disabled={busy || loading || loadFailed}
             onClick={generateCurrentReport}
           >
             AI 生成本周周报
@@ -217,7 +227,9 @@ export function WeeklyReportsView({
         <InlineNotice>当前账号只有查看权限，编辑、生成和提交操作已隐藏。</InlineNotice>
       ) : null}
 
-      {tab === "mine" ? (
+      {loading ? <ListLoading label="正在载入周报" stacked /> : loadFailed ? (
+        <button className="secondary-button" onClick={() => void load()}>重新加载周报</button>
+      ) : tab === "mine" ? (
         <PersonalReportPanel
           reports={ownReports}
           selectedReport={selectedOwnReport}

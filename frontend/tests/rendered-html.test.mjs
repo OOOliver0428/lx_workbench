@@ -149,7 +149,9 @@ test("keeps the API contract and AI secret boundary explicit", async () => {
   assert.match(api, /\/api\/v1\/users\/\$\{id\}\/permissions/);
   assert.match(api, /\/api\/v1\/audit-events\?limit=1000/);
   assert.match(api, /method:\s*"PUT"/);
-  assert.match(appShell, /window\.confirm/);
+  assert.match(appShell, /useConfirmationHost\(\)/);
+  assert.match(appShell, /async function confirmLogout\(\)[\s\S]*?if \(await ask\([\s\S]*?onLogout\(\)/);
+  assert.doesNotMatch(appShell + adminView + recordsView + dashboardView + weeklyReportsView, /window\.(confirm|prompt)\(/);
   assert.match(appShell, /onClick=\{confirmLogout\}/);
   assert.match(appShell, /aria-label="打开 AI 助手"/);
   assert.match(appShell, /sidebarCollapsed/);
@@ -182,9 +184,10 @@ test("keeps the API contract and AI secret boundary explicit", async () => {
   assert.match(appShell, /label:\s*"作战台"/);
   assert.match(appShell, /dashboard\.opportunity\.view/);
   assert.match(appShell, /settings\.users\.manage/);
-  assert.match(dashboardView, /商机进展状态，一屏看清/);
-  assert.match(dashboardView, /人在、产出在、进展在/);
-  assert.match(dashboardView, /跨周趋势与团队节奏/);
+  assert.match(dashboardView, /<h1>\{page\.label\}<\/h1>/);
+  for (const label of ["商机追踪", "工作管理", "周期总览"]) {
+    assert.ok(dashboardView.includes(`label: "${label}"`));
+  }
   assert.match(dashboardView, /api\.dashboard\.recordProgress/);
   assert.match(dashboardView, /dashboard\.opportunities/);
   assert.match(dashboardView, /dashboard\.opportunity\.progress/);
@@ -319,7 +322,8 @@ test("keeps the API contract and AI secret boundary explicit", async () => {
   assert.match(recordsView, /onChange=\{\(event\) => setWorkDate\(event\.target\.value\)\}/);
   assert.match(recordsView, /api\.records\.update\(record\.id/);
   assert.match(recordsView, /api\.records\.delete\(record\.id,\s*record\.revision/);
-  assert.match(recordsView, /window\.confirm\(`确认删除/);
+  assert.match(recordsView, /reason: record\.author_id !== currentUserId \? "required" : undefined/);
+  assert.match(recordsView, /if \(!answer\) return;[\s\S]*?api\.records\.delete\(record\.id, record\.revision, reason\)/);
   assert.match(recordsView, /代编辑原因/);
   assert.match(adminView, /api\.tags\.list\(true\)/);
   assert.match(adminView, /api\.tags\.update\(tag\.id/);

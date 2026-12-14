@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { api, apiErrorMessage, ApiClientError } from "../api";
 import { canManageTaskObject } from "../object-permissions";
-import { pinyinMatchAny } from "../pinyin";
+import { filterTasks, taskQuery } from "../task-filter";
 import type {
   DepartmentWork,
   ProjectSummary,
@@ -15,15 +15,26 @@ import type {
   User,
   UserCandidate,
 } from "../types";
+import {
+  IconBell, IconFilter, IconCircleCheck, IconFlag3, IconFolder, IconUsers, IconCheck, IconX,
+} from "@tabler/icons-react";
+import { EntryDialog, useEntryChange } from "./entry-dialog";
+import { pinyinMatch } from "../pinyin";
 import { AvatarImage } from "./avatar";
+import { TaskRow } from "./task-register";
 import { Plus, Search } from "./icons";
-import { EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
+import { ConfirmDialog } from "./confirmation";
+import { ActiveFilters, ListLoading, EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
 import {
   TaskDetailModal,
   TaskGroupDetail,
   TaskGroupOverview,
   type TaskGroup,
 } from "./task-canvas";
+
+const taskStatuses: Record<string, string> = {
+  todo: "待开始", in_progress: "处理中", blocked: "阻塞", done: "已完成", cancelled: "已取消",
+};
 
 const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set([
   "done",
@@ -40,9 +51,11 @@ function shanghaiWeekWindow() {
   const format = (value: Date) =>
     `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
   const weekday = shanghaiNow.getDay() || 7;
+  const tomorrow = new Date(shanghaiNow);
+  tomorrow.setDate(shanghaiNow.getDate() + 1);
   const sunday = new Date(shanghaiNow);
   sunday.setDate(shanghaiNow.getDate() + (7 - weekday));
-  return { today: format(shanghaiNow), weekEnd: format(sunday) };
+  return { today: format(shanghaiNow), tomorrow: format(tomorrow), weekEnd: format(sunday) };
 }
 
 function taskTimeBucket(
@@ -66,15 +79,23 @@ const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
 };
 
 export function TasksView({
+  onOpenUpdates,
   canEdit,
   canCreate,
   currentUser,
 }: {
+  onOpenUpdates: () => void;
   canEdit: boolean;
   canCreate: boolean;
   currentUser: User;
 }) {
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [activeTasks, setActiveTasks] = useState<Task[]>([]);
+  const [extra, setExtra] = useState<{
+    base: Task[];
+    query: string;
+    rows: Task[];
+    error?: string;
+  } | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [departmentWorks, setDepartmentWorks] = useState<DepartmentWork[]>([]);
   const [users, setUsers] = useState<UserCandidate[]>([]);
@@ -84,7 +105,23 @@ export function TasksView({
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [boardMode, setBoardMode] = useState<"overview" | "board">("overview");
+  const [boardMode, setBoardMode] = useState<"list" | "overview" | "board">("list");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const filterCount = Number(Boolean(status)) + Number(Boolean(sourceFilter));
+  const filtered = filterCount > 0 || Boolean(search.trim());
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(""), 2400);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  function clearFilters() {
+    setSearch("");
+    setStatus("");
+    setSourceFilter("");
+  }
   const [openGroupKey, setOpenGroupKey] = useState<string | null>(null);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -101,18 +138,19 @@ export function TasksView({
 
   const load = useCallback(async () => {
     setLoading(true);
+    setFeedback("");
     setError("");
     try {
       const params = new URLSearchParams();
       params.set("time_scope", "all");
-      if (status) params.set("status", status);
       const [taskRows, projectRows, workRows, userRows] = await Promise.all([
         api.tasks.list(params),
         api.projects.list(),
         api.departmentWorks.list(),
         api.users.candidates(),
       ]);
-      setTasks(taskRows);
+      setActiveTasks(taskRows);
+      setExtra(null);
       setProjects(projectRows);
       setDepartmentWorks(
         workRows.filter((work) => work.status !== "archived"),
@@ -125,12 +163,38 @@ export function TasksView({
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, []);
 
   useEffect(() => {
     const timeout = window.setTimeout(load, 0);
     return () => window.clearTimeout(timeout);
   }, [load]);
+
+  const query = taskQuery(status, sourceFilter, activeTasks.length);
+  const result = extra?.query === query && extra.base === activeTasks ? extra : null;
+  const fetching = Boolean(query && !result && !error);
+  const queryError = result?.error;
+  useEffect(() => {
+    if (!query || loading || error || result) return;
+    let cancelled = false;
+    api.tasks.list(new URLSearchParams(query)).then(
+      (rows) => {
+        if (!cancelled) setExtra({ base: activeTasks, query, rows });
+      },
+      (caught) => {
+        if (!cancelled) setExtra({ base: activeTasks, query, rows: [], error: apiErrorMessage(caught, "任务筛选失败") });
+      },
+    );
+    return () => { cancelled = true; };
+  }, [activeTasks, error, loading, query, result]);
+
+  // Keep the active hierarchy available even while displaying a filtered result.
+  const tasks = useMemo(() => {
+    if (!result) return activeTasks;
+    const byId = new Map(activeTasks.map((task) => [task.id, task]));
+    for (const task of result.rows) byId.set(task.id, task);
+    return [...byId.values()];
+  }, [activeTasks, result]);
 
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -152,6 +216,7 @@ export function TasksView({
     () => new Map(users.map((user) => [user.id, user.display_name])),
     [users],
   );
+  const owners = useMemo(() => new Map(users.map((user) => [user.id, user])), [users]);
   const childrenByParent = useMemo(() => {
     const map = new Map<string, Task[]>();
     tasks.forEach((task) => {
@@ -163,25 +228,8 @@ export function TasksView({
   }, [tasks]);
 
   const visibleTasks = useMemo(
-    () =>
-      tasks.filter((task) => {
-        if (sourceFilter) {
-          const separator = sourceFilter.indexOf(":");
-          const kind = sourceFilter.slice(0, separator);
-          const id = sourceFilter.slice(separator + 1);
-          if (kind === "project" && task.project_id !== id) return false;
-          if (kind === "work" && task.department_work_id !== id) return false;
-        }
-        return pinyinMatchAny(
-          [
-            task.title,
-            userNames.get(task.owner_id),
-            ...task.collaborator_ids.map((id) => userNames.get(id)),
-          ],
-          search,
-        );
-      }),
-    [tasks, sourceFilter, search, userNames],
+    () => filterTasks(query ? result?.rows ?? [] : activeTasks, userNames, status, sourceFilter, search),
+    [query, result, activeTasks, status, sourceFilter, search, userNames],
   );
 
   const taskGroups = useMemo<TaskGroup[]>(() => {
@@ -241,8 +289,7 @@ export function TasksView({
       ].push(task);
     }
     return buckets;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleTasks, activeScope]);
+  }, [visibleTasks, activeScope, bucketWindow.today, bucketWindow.weekEnd]);
 
   const groupBuckets = useMemo<Record<TimeBucket, TaskGroup[]> | null>(() => {
     if (!timeBuckets || !activeScope) return null;
@@ -272,14 +319,24 @@ export function TasksView({
       buckets[bucket].push(group);
     }
     return buckets;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskGroups, timeBuckets, activeScope]);
+  }, [taskGroups, timeBuckets, activeScope, bucketWindow.today, bucketWindow.weekEnd]);
 
-  const dueSectionLabel = timeScope === "today" ? "今日待完成" : "本周待完成";
-  const dueEmptyHint =
-    timeScope === "today"
-      ? "今天没有待完成的任务，可以处理逾期或规划后续安排"
-      : "本周没有待完成的任务，可以处理逾期或规划后续安排";
+  const dueSectionLabel = timeScope === "today" ? "今日到期" : "本周到期";
+  const dueEmptyHint = timeScope === "today" ? "今天没有到期任务" : "本周剩余时间没有到期任务";
+
+  const sourceName = sourceFilter.startsWith("project:")
+    ? projectNames.get(sourceFilter.slice(8))
+    : workNames.get(sourceFilter.slice(5));
+  const emptyTasks = !error && (
+    <EmptyState
+      filtered={filtered}
+      title={filtered ? "没有匹配的任务" : "暂无任务"}
+      description={filtered ? "试试其他关键词、来源或状态。" : canCreate ? "创建第一项任务，指定负责人和截止日期。" : "当前没有可查看的任务。"}
+      action={filtered ? { label: "清除筛选", onClick: clearFilters } : canCreate ? {
+        label: "新建任务", onClick: () => { setCreateParent(null); setCreateOpen(true); },
+      } : undefined}
+    />
+  );
 
   function collectDescendants(taskId: string) {
     const collected: Task[] = [];
@@ -312,6 +369,7 @@ export function TasksView({
         status: target,
       });
       await load();
+      setFeedback(task.status === "blocked" ? "已解除阻塞" : "已开始处理");
     } catch (caught) {
       setError(
         caught instanceof ApiClientError ? caught.message : "状态更新失败",
@@ -335,8 +393,22 @@ export function TasksView({
     );
   }
 
+  function canManage(task: Task) {
+    return canManageTaskObject(
+      canEdit, currentUser, task,
+      task.project_id ? projectOwners.get(task.project_id) : workOwners.get(task.department_work_id ?? ""),
+    );
+  }
+
+  function renderRow(task: Task) {
+    return (
+      <TaskRow key={task.id} task={task} owner={owners.get(task.owner_id)}
+        source={taskSourceName(task, projectNames, workNames)}
+        onOpen={() => setDetailTaskId(task.id)} />
+    );
+  }
+
   function renderTaskCard(task: Task) {
-    const terminal = TERMINAL_STATUSES.has(task.status);
     return (
       <article className="task-card" key={task.id}>
         <div className={`priority-rail priority-${task.priority}`} />
@@ -393,87 +465,36 @@ export function TasksView({
           <div className="blocker-note">阻塞：{task.blocker_reason}</div>
         ) : null}
         <footer>
-          {canManageTaskObject(
-            canEdit,
-            currentUser,
-            task,
-            task.project_id
-              ? projectOwners.get(task.project_id)
-              : workOwners.get(task.department_work_id ?? ""),
-          )
-            ? (
-              <>
-                <button
-                  className="text-button"
-                  onClick={() => setEditingTask(task)}
-                >
-                  编辑
-                </button>
-                <button
-                  className="text-button"
-                  onClick={() => setReassigningTask(task)}
-                >
-                  转派
-                </button>
-                {nextTaskActions(task.status).map((action) => (
-                  <button
-                    key={action.status}
-                    className={action.primary ? "small-primary" : "text-button"}
-                    onClick={() => requestTransition(task, action.status)}
-                  >
-                    {action.label}
-                  </button>
-                ))}
-                {!terminal ? (
-                  <button
-                    className="text-button"
-                    onClick={() => setProgressTask(task)}
-                  >
-                    更新进度
-                  </button>
-                ) : null}
-                {task.progress_enabled ? (
-                  <button
-                    className="text-button"
-                    onClick={() => setHistoryTask(task)}
-                  >
-                    进度历史
-                  </button>
-                ) : null}
-                {canCreate && task.level < 2 && !terminal ? (
-                  <button
-                    className="text-button"
-                    onClick={() => {
-                      setCreateParent(task);
-                      setCreateOpen(true);
-                    }}
-                  >
-                    新建子任务
-                  </button>
-                ) : null}
-                <button
-                  className="text-button"
-                  style={{ color: "var(--red)" }}
-                  onClick={() => setDeletingTask(task)}
-                >
-                  删除
-                </button>
-              </>
-            )
-            : null}
+          <button className="text-button" onClick={() => setDetailTaskId(task.id)}>
+            查看详情
+          </button>
         </footer>
       </article>
     );
   }
 
   return (
-    <div className="view-shell">
+    <div className="view-shell tasks-workspace">
+      <div className="register-top">
+        <span>工作空间 <span aria-hidden="true">/</span> <strong>任务</strong></span>
+        <button type="button" className="icon-button" onClick={onOpenUpdates} title="更新日志" aria-label="查看更新日志">
+          <IconBell size={20} stroke={1.65} />
+        </button>
+        <label className="search-box">
+          <span aria-hidden="true">
+            <Search size={16} />
+          </span>
+          <input
+            type="search"
+            aria-label="搜索任务或参与人"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="搜索任务或参与人"
+          />
+        </label>
+      </div>
       <header className="view-header">
-        <div>
-          <p className="eyebrow">DELIVERY FLOW</p>
-          <h1>任务</h1>
-          <p>围绕项目与部门工作组织可执行事项，清楚记录负责人、阻塞与完成结果。</p>
-        </div>
+        <h1>任务 <span>{visibleTasks.length}</span></h1>
         {canCreate ? (
           <button
             className="primary-button"
@@ -487,39 +508,28 @@ export function TasksView({
         ) : null}
       </header>
 
-      {boardMode === "board" || !openGroup ? (
-        <section className="toolbar">
-          <div className="segmented-filter" aria-label="显示模式">
-            <button
-              className={boardMode === "overview" ? "active" : ""}
-              onClick={() => setBoardMode("overview")}
-            >
-              总览
-            </button>
-            <button
-              className={boardMode === "board" ? "active" : ""}
-              onClick={() => setBoardMode("board")}
-            >
-              看板
-            </button>
+      {!openGroup && (
+        <section className="register-tools">
+          <div className="register-tabs" role="group" aria-label="显示模式">
+            {([["list", "清单"], ["board", "看板"], ["overview", "分组"]] as const).map(([mode, label]) => (
+              <button key={mode} aria-pressed={boardMode === mode} onClick={() => setBoardMode(mode)}>
+                {label}
+              </button>
+            ))}
           </div>
-          <div className="segmented-filter" aria-label="时间范围筛选">
-          {(
-            [
-              ["today", "今天"],
-              ["week", "本周"],
-              ["all", "全部"],
-            ] as Array<[TaskTimeScope, string]>
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              className={timeScope === value ? "active" : ""}
-              onClick={() => setTimeScope(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+          <select aria-label="时间范围筛选" value={timeScope}
+            onChange={(event) => setTimeScope(event.target.value as TaskTimeScope)}>
+            <option value="today">今天</option>
+            <option value="week">本周</option>
+            <option value="all">全部日期</option>
+          </select>
+          <button className="filter-trigger" aria-expanded={filtersOpen} aria-controls="task-filters"
+            onClick={() => setFiltersOpen(!filtersOpen)}>
+            <IconFilter size={17} stroke={1.6} />筛选{filterCount > 0 && ` · ${filterCount}`}
+          </button>
+        </section>
+      )}
+      <div id="task-filters" className="register-filters" hidden={!filtersOpen || Boolean(openGroup)}>
         <label className="select-filter select-wide">
           <span>来源</span>
           <select
@@ -549,39 +559,62 @@ export function TasksView({
             value={status}
             onChange={(event) => setStatus(event.target.value)}
           >
-            <option value="">全部状态</option>
-            <option value="todo">待开始</option>
-            <option value="in_progress">处理中</option>
-            <option value="blocked">阻塞</option>
-            <option value="done">已完成</option>
-            <option value="cancelled">已取消</option>
+            <option value="">未结束任务</option>
+            {Object.entries(taskStatuses).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
           </select>
         </label>
-        <label className="search-box">
-          <span aria-hidden="true">
-            <Search size={16} />
-          </span>
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="搜索任务或参与人"
-          />
-        </label>
-        <div className="toolbar-meta">
-          <strong>{visibleTasks.length}</strong>
-          <span>项任务</span>
-        </div>
-      </section>
-      ) : null}
+        <button className="text-button" disabled={!filtered} onClick={clearFilters}>清除筛选</button>
+      </div>
 
-      {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-
-      {boardMode === "overview" ? (
-        loading ? (
-          <div className="list-loading">
-            <i />
-            <span>正在载入任务…</span>
+      {!openGroup && !filtersOpen && (
+        <ActiveFilters reset={clearFilters} filters={[
+          { label: search.trim(), clear: () => setSearch("") },
+          { label: sourceFilter ? sourceName || "指定来源" : "", clear: () => setSourceFilter("") },
+          { label: taskStatuses[status] || "", clear: () => setStatus("") },
+        ]} />
+      )}
+      {error && <InlineNotice tone="error">{error} <button className="text-button" onClick={() => void load()}>重试</button></InlineNotice>}
+      {feedback && <div role="status" className="task-feedback"><IconCircleCheck size={18} />{feedback}</div>}
+      {queryError ? (
+        <InlineNotice tone="error">
+          {queryError} <button className="text-button" onClick={() => setExtra(null)}>重试</button>
+        </InlineNotice>
+      ) : fetching ? (
+        <ListLoading label="正在筛选任务" />
+      ) : boardMode === "list" ? (
+        <section className="task-register" aria-label="任务清单" aria-busy={loading}>
+          <div className="register-head">
+            <span>任务名称</span><span>来源</span><span>负责人</span>
+            <span>优先级</span><span>截止日期</span><span>状态</span>
           </div>
+          {loading && !tasks.length ? (
+            <ListLoading label="正在载入任务" />
+          ) : visibleTasks.length ? (
+            <div className="register-results" key={[status, sourceFilter, timeScope].join("/")}>
+              {timeBuckets ? (
+                <>
+                  {timeBuckets.overdue.length > 0 && renderDivider("截止日期已过", { danger: true })}
+                  {timeBuckets.overdue.map(renderRow)}
+                  {timeBuckets.overdue.length > 0 && timeBuckets.due.length > 0 && renderDivider(dueSectionLabel)}
+                  {timeBuckets.due.map(renderRow)}
+                  {timeBuckets.future.length > 0 && renderDivider("更晚到期")}
+                  {timeBuckets.future.map(renderRow)}
+                  {timeBuckets.none.length > 0 && renderDivider("未设置截止日期")}
+                  {timeBuckets.none.map(renderRow)}
+                </>
+              ) : visibleTasks.map(renderRow)}
+            </div>
+          ) : emptyTasks}
+          <footer aria-live="polite">
+            共 {visibleTasks.length} 项任务
+            {(result?.rows ?? activeTasks).length >= 500 && " · 仅加载前 500 项，可按来源或状态缩小范围"}
+          </footer>
+        </section>
+      ) : boardMode === "overview" ? (
+        loading ? (
+          <ListLoading label="正在载入任务" />
         ) : openGroup ? (
           <TaskGroupDetail
             key={openGroup.key}
@@ -595,7 +628,7 @@ export function TasksView({
             <>
               {groupBuckets.overdue.length ? (
                 <>
-                  {renderDivider("已逾期", { danger: true })}
+                  {renderDivider("截止日期已过", { danger: true })}
                   <TaskGroupOverview
                     groups={groupBuckets.overdue}
                     onOpenGroup={(group) => setOpenGroupKey(group.key)}
@@ -638,26 +671,18 @@ export function TasksView({
             />
           )
         ) : (
-          <div className="board-empty">
-            <EmptyState
-              title="当前没有任务"
-              description="调整筛选条件，或创建任务，让推进有明确的责任与结果。"
-            />
-          </div>
+          <div className="board-empty">{emptyTasks}</div>
         )
       ) : (
       <section className="task-board">
         {loading ? (
-          <div className="list-loading">
-            <i />
-            <span>正在载入任务…</span>
-          </div>
+          <ListLoading label="正在载入任务" />
         ) : visibleTasks.length ? (
           timeBuckets ? (
             <>
               {timeBuckets.overdue.length ? (
                 <>
-                  {renderDivider("已逾期", { danger: true })}
+                  {renderDivider("截止日期已过", { danger: true })}
                   {timeBuckets.overdue.map(renderTaskCard)}
                 </>
               ) : null}
@@ -683,12 +708,7 @@ export function TasksView({
             visibleTasks.map(renderTaskCard)
           )
         ) : (
-          <div className="board-empty">
-            <EmptyState
-              title="当前没有任务"
-              description="调整筛选条件，或创建任务，让推进有明确的责任与结果。"
-            />
-          </div>
+          <div className="board-empty">{emptyTasks}</div>
         )}
       </section>
       )}
@@ -700,14 +720,7 @@ export function TasksView({
           childTasks={childrenByParent.get(detailTask.id) ?? []}
           userNames={userNames}
           users={users}
-          canManage={canManageTaskObject(
-            canEdit,
-            currentUser,
-            detailTask,
-            detailTask.project_id
-              ? projectOwners.get(detailTask.project_id)
-              : workOwners.get(detailTask.department_work_id ?? ""),
-          )}
+          canManage={canManage(detailTask)}
           canCreate={canCreate}
           transitionActions={nextTaskActions(detailTask.status)}
           onClose={() => setDetailTaskId(null)}
@@ -736,10 +749,7 @@ export function TasksView({
             setCreateParent(detailTask);
             setCreateOpen(true);
           }}
-          onDelete={() => {
-            setDetailTaskId(null);
-            setDeletingTask(detailTask);
-          }}
+          onDelete={() => setDeletingTask(detailTask)}
         />
       ) : null}
 
@@ -754,6 +764,7 @@ export function TasksView({
             setCreateOpen(false);
             setCreateParent(null);
             await load();
+            setFeedback("已创建任务");
           }}
         />
       ) : null}
@@ -766,6 +777,7 @@ export function TasksView({
           onSaved={async () => {
             setEditingTask(null);
             await load();
+            setFeedback("已保存修改");
           }}
         />
       ) : null}
@@ -778,6 +790,7 @@ export function TasksView({
           onSaved={async () => {
             setReassigningTask(null);
             await load();
+            setFeedback("已转派任务");
           }}
         />
       ) : null}
@@ -793,6 +806,7 @@ export function TasksView({
           onSaved={async () => {
             setTransitionRequest(null);
             await load();
+            setFeedback("已更新任务状态");
           }}
         />
       ) : null}
@@ -804,6 +818,7 @@ export function TasksView({
           onSaved={async () => {
             setProgressTask(null);
             await load();
+            setFeedback("已保存进度");
           }}
         />
       ) : null}
@@ -822,12 +837,108 @@ export function TasksView({
           descendantCount={collectDescendants(deletingTask.id).length}
           onClose={() => setDeletingTask(null)}
           onDeleted={async () => {
+            setDetailTaskId(null);
             setDeletingTask(null);
             await load();
+            setFeedback("已删除任务");
           }}
         />
       ) : null}
     </div>
+  );
+}
+
+function TaskDetails({ users, task, ownerId }: {
+  users: UserCandidate[];
+  task?: Task;
+  ownerId: string;
+}) {
+  const [query, setQuery] = useState("");
+  const [due, setDue] = useState(task?.due_date ?? "");
+  const { today, tomorrow } = shanghaiWeekWindow();
+  const [ids, setIds] = useState(() => task
+    ? users.filter((user) => task.collaborator_ids.includes(user.id)).map((user) => user.id)
+    : []);
+  const changed = useEntryChange();
+  const selected = users.filter((user) => user.id !== ownerId && ids.includes(user.id));
+  const matches = users.filter((user) => user.id !== ownerId && pinyinMatch(user.display_name, query));
+
+  function toggle(id: string) {
+    changed();
+    setIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
+
+  return (
+    <>
+      <div className="field">
+        <span className="entry-deadline">
+          <label htmlFor="task-due">截止日期</label>
+          {[["今天", today], ["明天", tomorrow]].map(([label, date]) => (
+            <button
+              type="button"
+              key={label}
+              aria-pressed={due === date}
+              onClick={() => {
+                setDue(due === date ? "" : date);
+                changed();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
+        <input id="task-due" name="due_date" type="date" value={due} onChange={(event) => setDue(event.target.value)} />
+      </div>
+      <div className={task ? "field" : "field field-span-two"}>
+        <span>优先级</span>
+        <div className="entry-switch priority-switch" role="radiogroup" aria-label="优先级">
+          {(["紧急", "正常", "较低"] as const).map((label, index) => (
+            <label key={label}>
+              <input type="radio" name="priority" value={`p${index}`} defaultChecked={(task?.priority ?? "p1") === `p${index}`} />
+              <IconFlag3 size={16} />P{index} {label}
+            </label>
+          ))}
+        </div>
+      </div>
+      <label className="field field-span-two">
+        <span>任务说明</span>
+        <textarea name="description" rows={2} defaultValue={task?.description ?? ""} placeholder="交付范围、验收标准或相关链接" />
+      </label>
+      <section className="entry-members field-span-two" aria-label="协作成员">
+        <div className="entry-member-head">
+          <strong>协作成员 <small aria-live="polite">{selected.length} 人</small></strong>
+          <input type="search" aria-label="搜索协作成员" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="按姓名或拼音搜索" />
+        </div>
+        {selected.length > 0 && (
+          <div className="entry-chosen">
+            {selected.map((user) => (
+              <span key={user.id}>
+                <input type="hidden" name="collaborator_ids" value={user.id} />
+                <button type="button" aria-label={`移除${user.display_name}`} onClick={() => toggle(user.id)}>
+                  {user.display_name}<IconX size={13} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="entry-people">
+          {matches.map((user) => (
+            <button
+              key={user.id}
+              type="button"
+              title={user.display_name}
+              aria-pressed={ids.includes(user.id)}
+              onClick={() => toggle(user.id)}
+            >
+              <AvatarImage avatarKey={user.avatar_key} displayName={user.display_name} decorative />
+              <span>{user.display_name}</span>
+              {ids.includes(user.id) && <IconCheck size={15} />}
+            </button>
+          ))}
+          {!matches.length && <small>{query ? "没有匹配的成员" : "暂无其他成员"}</small>}
+        </div>
+      </section>
+    </>
   );
 }
 
@@ -846,7 +957,10 @@ function TaskCreateModal({
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const [sourceKind, setSourceKind] = useState<"project" | "work">("project");
+  const [ownerId, setOwnerId] = useState("");
+  const [sourceKind, setSourceKind] = useState<"project" | "work">(
+    !projects.length && departmentWorks.length ? "work" : "project",
+  );
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -881,135 +995,88 @@ function TaskCreateModal({
   }
 
   return (
-    <Modal
-      title={parent ? "创建子任务" : "创建可执行任务"}
-      eyebrow="NEW TASK"
+    <EntryDialog
+      kind="task"
+      title={parent ? "创建子任务" : "创建任务"}
+      action={parent ? "创建子任务" : "创建任务"}
+      pending={submitting}
+      error={error}
       onClose={onClose}
-      wide
+      onSubmit={submit}
     >
-      <form className="modal-form" onSubmit={submit}>
-        <div className="form-grid">
-          <label className="field field-span-two">
-            <span>任务标题 *</span>
-            <input name="title" placeholder="清晰描述需要完成的事项" required autoFocus />
-          </label>
-          {parent ? (
-            <div className="field-span-two">
-              <InlineNotice>
-                父任务：{parent.title}（子任务自动继承父任务来源，层级最多三级）
-              </InlineNotice>
-            </div>
-          ) : (
-            <>
-              <div className="field field-span-two">
-                <span>来源类型 *</span>
-                <div className="segmented-filter">
-                  <button
-                    type="button"
-                    className={sourceKind === "project" ? "active" : ""}
-                    onClick={() => setSourceKind("project")}
-                  >
-                    项目
-                  </button>
-                  <button
-                    type="button"
-                    className={sourceKind === "work" ? "active" : ""}
-                    onClick={() => setSourceKind("work")}
-                  >
-                    部门工作
-                  </button>
-                </div>
+      <div className="form-grid">
+        <label className="field field-span-two">
+          <span>任务标题 *</span>
+          <input name="title" placeholder="例如，完成客户评审稿并发给交付组" required autoFocus />
+        </label>
+        {parent ? (
+          <div className="field-span-two">
+            <InlineNotice>
+              父任务：{parent.title}（子任务自动继承父任务来源，层级最多三级）
+            </InlineNotice>
+          </div>
+        ) : (
+          <>
+            <div className="field">
+              <span>任务来源</span>
+              <div className="entry-switch" role="radiogroup" aria-label="任务来源">
+                <label>
+                  <input type="radio" name="source" checked={sourceKind === "project"} onChange={() => setSourceKind("project")} />
+                  <IconFolder size={16} />项目
+                </label>
+                <label>
+                  <input type="radio" name="source" checked={sourceKind === "work"} onChange={() => setSourceKind("work")} />
+                  <IconUsers size={16} />部门工作
+                </label>
               </div>
-              {sourceKind === "project" ? (
-                <label className="field">
-                  <span>所属项目 *</span>
-                  <select name="project_id" required defaultValue="">
-                    <option value="" disabled>
-                      选择项目
+            </div>
+            {sourceKind === "project" ? (
+              <label className="field">
+                <span>所属项目 *</span>
+                <select key="project" name="project_id" required defaultValue="">
+                  <option value="" disabled>
+                    选择项目
+                  </option>
+                  {projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
                     </option>
-                    {projects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <label className="field">
-                  <span>所属部门工作 *</span>
-                  <select name="department_work_id" required defaultValue="">
-                    <option value="" disabled>
-                      选择部门工作
-                    </option>
-                    {departmentWorks.map((work) => (
-                      <option key={work.id} value={work.id}>
-                        {work.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </>
-          )}
-          <label className="field">
-            <span>负责人 *</span>
-            <select name="owner_id" required defaultValue="">
-              <option value="" disabled>
-                选择负责人
-              </option>
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>优先级</span>
-            <select name="priority" defaultValue="p1">
-              <option value="p0">P0 · 紧急</option>
-              <option value="p1">P1 · 正常</option>
-              <option value="p2">P2 · 较低</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>截止日期</span>
-            <input name="due_date" type="date" />
-          </label>
-          <label className="field field-span-two">
-            <span>任务说明</span>
-            <textarea name="description" rows={4} placeholder="补充范围、标准或背景" />
-          </label>
-          <fieldset className="people-options field-span-two">
-            <legend>协作成员</legend>
-            {users.map((user) => (
-              <label key={user.id}>
-                <input
-                  type="checkbox"
-                  name="collaborator_ids"
-                  value={user.id}
-                />
-                <AvatarImage
-                  avatarKey={user.avatar_key}
-                  displayName={user.display_name}
-                  decorative
-                />
-                <strong>{user.display_name}</strong>
+                  ))}
+                </select>
               </label>
+            ) : (
+              <label className="field">
+                <span>所属部门工作 *</span>
+                <select key="work" name="department_work_id" required defaultValue="">
+                  <option value="" disabled>
+                    选择部门工作
+                  </option>
+                  {departmentWorks.map((work) => (
+                    <option key={work.id} value={work.id}>
+                      {work.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </>
+        )}
+        <label className="field">
+          <span>负责人 *</span>
+          <select name="owner_id" required value={ownerId} onChange={(event) => setOwnerId(event.target.value)}>
+            <option value="" disabled>
+              选择负责人
+            </option>
+            {users.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.display_name}
+              </option>
             ))}
-          </fieldset>
-        </div>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在创建…" : "创建任务"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+          </select>
+        </label>
+        <TaskDetails users={users} ownerId={ownerId} />
+      </div>
+    </EntryDialog>
   );
 }
 
@@ -1100,44 +1167,38 @@ function TaskTransitionModal({
   if (!field) return null;
 
   return (
-    <Modal
+    <EntryDialog
+      kind="task"
       title={`${field.title} · ${task.title}`}
-      eyebrow="TASK TRANSITION"
+      action={`确认${field.title}`}
+      pending={submitting}
+      error={error}
       onClose={onClose}
+      onSubmit={submit}
+      compact
     >
-      <form className="modal-form" onSubmit={submit}>
-        <label className="field">
-          <span>{field.label} *</span>
-          <textarea
-            name={field.name}
-            rows={4}
-            placeholder={field.placeholder}
-            required
-            autoFocus
+      <label className="field">
+        <span>{field.label} *</span>
+        <textarea
+          name={field.name}
+          rows={4}
+          placeholder={field.placeholder}
+          required
+          autoFocus
+        />
+      </label>
+      {target === "done" && hasIncompleteDescendants ? (
+        <label className="toggle-filter">
+          <input
+            type="checkbox"
+            checked={completeDescendants}
+            onChange={(event) => setCompleteDescendants(event.target.checked)}
           />
+          <span />
+          同步完成全部子任务
         </label>
-        {target === "done" && hasIncompleteDescendants ? (
-          <label className="toggle-filter">
-            <input
-              type="checkbox"
-              checked={completeDescendants}
-              onChange={(event) => setCompleteDescendants(event.target.checked)}
-            />
-            <span />
-            同步完成全部子任务
-          </label>
-        ) : null}
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在提交…" : `确认${field.title}`}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+      ) : null}
+    </EntryDialog>
   );
 }
 
@@ -1183,71 +1244,72 @@ function TaskProgressModal({
   }
 
   return (
-    <Modal
+    <EntryDialog
+      kind="task"
       title={`更新进度 · ${task.title}`}
-      eyebrow="TASK PROGRESS"
+      action="保存进度"
+      pending={submitting}
+      error={error}
       onClose={onClose}
+      onSubmit={submit}
+      compact
+      disabled={!enabled && !task.progress_enabled}
     >
-      <form className="modal-form" onSubmit={submit}>
-        <label className="toggle-filter">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
-          />
-          <span />
-          开启进度跟踪
-        </label>
-        {enabled ? (
-          <>
-            <label className="field">
-              <span>当前进度：{percent}%</span>
-              <input
-                className="progress-range"
-                type="range"
-                min="0"
-                max="100"
-                step="5"
-                value={percent}
-                onChange={(event) => setPercent(Number(event.target.value))}
-              />
-            </label>
-            <label className="field">
-              <span>完成结果{percent === 100 ? " *" : ""}</span>
-              <textarea
-                name="result"
-                rows={3}
-                defaultValue={task.result ?? ""}
-                placeholder={
-                  percent === 100
-                    ? "进度 100% 时必填，说明交付内容或结论"
-                    : "进度达到 100% 时必填，可提前填写"
-                }
-              />
-            </label>
-            <label className="field">
-              <span>备注</span>
-              <textarea
-                name="reason"
-                rows={2}
-                placeholder="补充本次进度调整的说明（可选）"
-              />
-            </label>
-          </>
-        ) : (
-          <InlineNotice>关闭后将不再跟踪该任务进度，已记录的进度历史会保留。</InlineNotice>
-        )}
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在保存…" : "保存进度"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+      <label className="toggle-filter">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => {
+            setEnabled(event.target.checked);
+            setError("");
+          }}
+        />
+        <span />
+        开启进度跟踪
+      </label>
+      <fieldset disabled={!enabled} className="entry-progress">
+          <label className="field">
+            <span>当前进度：{percent}%</span>
+            <input
+              className="progress-range"
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={percent}
+              onChange={(event) => {
+                setPercent(Number(event.target.value));
+                setError("");
+              }}
+            />
+          </label>
+          <label className="field">
+            <span>完成结果{percent === 100 ? " *" : ""}</span>
+            <textarea
+              name="result"
+              required={percent === 100}
+              rows={3}
+              defaultValue={task.result ?? ""}
+              placeholder={
+                percent === 100
+                  ? "进度 100% 时必填，说明交付内容或结论"
+                  : "进度达到 100% 时必填，可提前填写"
+              }
+            />
+          </label>
+          <label className="field">
+            <span>备注</span>
+            <textarea
+              name="reason"
+              rows={2}
+              placeholder="补充本次进度调整的说明（可选）"
+            />
+          </label>
+      </fieldset>
+      {!enabled && (
+        <InlineNotice>关闭后将不再跟踪该任务进度，已记录的进度历史会保留。</InlineNotice>
+      )}
+    </EntryDialog>
   );
 }
 
@@ -1346,11 +1408,9 @@ function TaskDeleteModal({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submit(reason: string | null) {
     setSubmitting(true);
     setError("");
-    const reason = optional(new FormData(event.currentTarget).get("reason"));
     try {
       await api.tasks.remove(task.id, task.revision, reason);
       await onDeleted();
@@ -1362,33 +1422,19 @@ function TaskDeleteModal({
   }
 
   return (
-    <Modal title="删除任务" eyebrow="DELETE TASK" onClose={onClose}>
-      <form className="modal-form" onSubmit={submit}>
-        <InlineNotice tone="warning">
-          确认删除「{task.title}」？
-          {descendantCount > 0
-            ? `该任务包含 ${descendantCount} 个子任务，删除会级联删除整棵子树。`
-            : "删除后可在审计记录中追溯。"}
-        </InlineNotice>
-        <label className="field">
-          <span>删除原因（可选）</span>
-          <textarea
-            name="reason"
-            rows={3}
-            placeholder="补充删除原因，便于审计追溯"
-          />
-        </label>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在删除…" : "确认删除"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+    <ConfirmDialog
+      title="删除任务？"
+      detail={`「${task.title}」\n${descendantCount > 0
+        ? `同时删除全部 ${descendantCount} 个子任务。删除后可在审计记录中追溯。`
+        : "删除后可在审计记录中追溯。"}`}
+      destructive
+      action={descendantCount > 0 ? "删除任务及子任务" : "删除任务"}
+      reason="optional"
+      error={error}
+      busy={submitting}
+      onCancel={onClose}
+      onConfirm={submit}
+    />
   );
 }
 
@@ -1432,75 +1478,28 @@ function TaskEditModal({
   }
 
   return (
-    <Modal title="编辑任务" eyebrow="EDIT TASK" onClose={onClose} wide>
-      <form className="modal-form" onSubmit={submit}>
-        <div className="form-grid">
-          <label className="field field-span-two">
-            <span>任务标题 *</span>
-            <input
-              name="title"
-              defaultValue={task.title}
-              required
-              autoFocus
-            />
-          </label>
-          <label className="field">
-            <span>优先级</span>
-            <select name="priority" defaultValue={task.priority}>
-              <option value="p0">P0 · 紧急</option>
-              <option value="p1">P1 · 正常</option>
-              <option value="p2">P2 · 较低</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>截止日期</span>
-            <input
-              name="due_date"
-              type="date"
-              defaultValue={task.due_date ?? ""}
-            />
-          </label>
-          <label className="field field-span-two">
-            <span>任务说明</span>
-            <textarea
-              name="description"
-              rows={4}
-              defaultValue={task.description ?? ""}
-            />
-          </label>
-          <fieldset className="people-options field-span-two">
-            <legend>协作成员</legend>
-            {users
-              .filter((user) => user.id !== task.owner_id)
-              .map((user) => (
-                <label key={user.id}>
-                  <input
-                    type="checkbox"
-                    name="collaborator_ids"
-                    value={user.id}
-                    defaultChecked={task.collaborator_ids.includes(user.id)}
-                  />
-                  <AvatarImage
-                    avatarKey={user.avatar_key}
-                    displayName={user.display_name}
-                    decorative
-                  />
-                  <strong>{user.display_name}</strong>
-                </label>
-              ))}
-          </fieldset>
-        </div>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在保存…" : "保存任务"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+    <EntryDialog
+      kind="task"
+      title="编辑任务"
+      action="保存任务"
+      pending={submitting}
+      error={error}
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <div className="form-grid">
+        <label className="field field-span-two">
+          <span>任务标题 *</span>
+          <input
+            name="title"
+            defaultValue={task.title}
+            required
+            autoFocus
+          />
+        </label>
+        <TaskDetails users={users} task={task} ownerId={task.owner_id} />
+      </div>
+    </EntryDialog>
   );
 }
 
@@ -1544,43 +1543,41 @@ function TaskReassignModal({
   }
 
   return (
-    <Modal title="转派任务" eyebrow="REASSIGN TASK" onClose={onClose}>
-      <form className="modal-form" onSubmit={submit}>
-        <label className="field">
-          <span>新负责人 *</span>
-          <select name="owner_id" required defaultValue="">
-            <option value="" disabled>
-              选择新负责人
-            </option>
-            {users
-              .filter((user) => user.id !== task.owner_id)
-              .map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.display_name}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label className="field">
-          <span>转派原因 *</span>
-          <textarea
-            name="reason"
-            rows={4}
-            placeholder="说明职责调整、工作交接或其他转派原因"
-            required
-          />
-        </label>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在转派…" : "确认转派"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+    <EntryDialog
+      kind="task"
+      title="转派任务"
+      action="确认转派"
+      pending={submitting}
+      error={error}
+      onClose={onClose}
+      onSubmit={submit}
+      compact
+    >
+      <label className="field">
+        <span>新负责人 *</span>
+        <select name="owner_id" required defaultValue="">
+          <option value="" disabled>
+            选择新负责人
+          </option>
+          {users
+            .filter((user) => user.id !== task.owner_id)
+            .map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.display_name}
+              </option>
+            ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>转派原因 *</span>
+        <textarea
+          name="reason"
+          rows={4}
+          placeholder="说明职责调整、工作交接或其他转派原因"
+          required
+        />
+      </label>
+    </EntryDialog>
   );
 }
 

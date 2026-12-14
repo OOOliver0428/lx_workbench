@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useConfirmation } from "./confirmation";
+
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiClientError } from "../api";
 import type {
@@ -14,7 +16,8 @@ import type {
 } from "../types";
 import { pinyinMatchAny } from "../pinyin";
 import { Plus, Search } from "./icons";
-import { EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
+import { EntryDialog } from "./entry-dialog";
+import { ActiveFilters, ListLoading, EmptyState, InlineNotice, StatusBadge } from "./ui";
 
 const statusFilters: Array<[DepartmentWorkStatus, string]> = [
   ["in_progress", "进行中"],
@@ -34,6 +37,7 @@ export function DepartmentWorksView({
   permissions: PermissionKey[];
   context: AuthContext;
 }) {
+  const ask = useConfirmation();
   const canView = permissions.includes("department_works.view");
   const canCreate = permissions.includes("department_works.create");
   const canEdit = permissions.includes("department_works.edit");
@@ -49,7 +53,16 @@ export function DepartmentWorksView({
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<DepartmentWork | null>(null);
 
+  const request = useRef(0);
+  const hasFilters = Boolean(search.trim() || departmentId || status !== "in_progress");
+  function clearFilters() {
+    setSearch("");
+    setStatus("in_progress");
+    setDepartmentId("");
+  }
+
   const load = useCallback(async () => {
+    const version = ++request.current;
     setLoading(true);
     setError("");
     try {
@@ -62,23 +75,28 @@ export function DepartmentWorksView({
         api.departments.list(),
         api.users.candidates(),
       ]);
+      if (request.current !== version) return;
       setWorks(workRows);
       setDepartments(departmentRows);
       setUsers(userRows);
     } catch (caught) {
+      if (request.current !== version) return;
       setError(
         caught instanceof ApiClientError
           ? caught.message
           : "部门工作数据加载失败",
       );
     } finally {
-      setLoading(false);
+      if (request.current === version) setLoading(false);
     }
   }, [status, departmentId]);
 
   useEffect(() => {
     const timeout = window.setTimeout(load, 180);
-    return () => window.clearTimeout(timeout);
+    return () => {
+      window.clearTimeout(timeout);
+      request.current += 1;
+    };
   }, [load]);
 
   const filtered = works.filter((work) =>
@@ -100,18 +118,23 @@ export function DepartmentWorksView({
     }
   }
 
-  function archiveWork(work: DepartmentWork) {
-    if (!window.confirm(`确认归档「${work.name}」吗？归档后将变为只读。`)) return;
+  async function archiveWork(work: DepartmentWork) {
+    if (!(await ask({
+      title: "归档部门工作？", detail: `「${work.name}」归档后将变为只读。`, action: "归档",
+    }))) return;
     runAction(() =>
       api.departmentWorks.transition(work.id, work.revision, "archived"),
     );
   }
 
-  function removeWork(work: DepartmentWork) {
-    if (!window.confirm(`确认删除「${work.name}」吗？此操作不可恢复。`)) return;
-    const reason = window.prompt("可填写删除原因（可选）");
+  async function removeWork(work: DepartmentWork) {
+    const answer = await ask({
+      title: "删除部门工作？", detail: `「${work.name}」删除后无法恢复。`,
+      action: "删除事项", destructive: true, reason: "optional",
+    });
+    if (!answer) return;
     runAction(() =>
-      api.departmentWorks.remove(work.id, work.revision, reason || undefined),
+      api.departmentWorks.remove(work.id, work.revision, answer.reason || undefined),
     );
   }
 
@@ -142,12 +165,14 @@ export function DepartmentWorksView({
           ) : null}
         </header>
 
-        <section className="toolbar">
+        <section className="toolbar directory-tools" aria-label="部门工作筛选">
           <label className="search-box">
             <span aria-hidden="true">
               <Search size={16} />
             </span>
             <input
+              type="search"
+              aria-label="搜索部门工作"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="搜索名称、编号、部门或负责人"
@@ -167,10 +192,11 @@ export function DepartmentWorksView({
               ))}
             </select>
           </label>
-          <div className="segmented-filter" aria-label="状态筛选">
+          <div className="segmented-filter work-switch" role="group" aria-label="状态筛选">
             {statusFilters.map(([value, label]) => (
               <button
                 key={value}
+                aria-pressed={status === value}
                 className={status === value ? "active" : ""}
                 onClick={() => setStatus(value)}
               >
@@ -179,12 +205,17 @@ export function DepartmentWorksView({
             ))}
           </div>
           <div className="toolbar-meta">
-            <strong>{filtered.length}</strong>
+            <strong>{loading ? "…" : filtered.length}</strong>
             <span>项部门工作</span>
           </div>
         </section>
 
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
+        <ActiveFilters reset={clearFilters} filters={[
+          { label: search.trim(), clear: () => setSearch("") },
+          { label: departments.find((item) => item.id === departmentId)?.name || "", clear: () => setDepartmentId("") },
+          { label: status === "in_progress" ? "" : statusFilters.find(([id]) => id === status)?.[1] || "", clear: () => setStatus("in_progress") },
+        ]} />
+        {error && <InlineNotice tone="error">{error} <button className="text-button" onClick={() => void load()}>重新加载</button></InlineNotice>}
 
         <section className="data-surface">
           <div className="department-work-table table-head">
@@ -196,12 +227,9 @@ export function DepartmentWorksView({
             <span>操作</span>
           </div>
           {loading ? (
-            <div className="list-loading">
-              <i />
-              <span>正在载入部门工作…</span>
-            </div>
+            <ListLoading label="正在载入部门工作" />
           ) : filtered.length ? (
-            <div className="table-body">
+            <div className="table-body directory-results">
               {filtered.map((work) => (
                 <div className="department-work-table department-work-row" key={work.id}>
                   <span className="department-work-identity">
@@ -280,10 +308,13 @@ export function DepartmentWorksView({
                 </div>
               ))}
             </div>
-          ) : (
+          ) : !error && (
             <EmptyState
-              title="还没有符合条件的部门工作"
-              description="调整筛选条件，或创建第一项部门工作。"
+              filtered={hasFilters}
+              title={hasFilters ? "没有匹配的部门工作" : "暂无进行中的部门工作"}
+              description={hasFilters ? "清除筛选后查看进行中的部门工作。" : "切换到已完成或已归档，查看历史事项。"}
+              action={hasFilters ? { label: "清除筛选", onClick: clearFilters } :
+                canCreate ? { label: "新建部门工作", onClick: () => setCreateOpen(true) } : undefined}
             />
           )}
         </section>
@@ -392,110 +423,93 @@ function DepartmentWorkFormModal({
   }
 
   return (
-    <Modal
+    <EntryDialog
+      kind="department"
       title={editing ? "编辑部门工作" : "新建部门工作"}
-      eyebrow={editing ? "EDIT DEPARTMENT WORK" : "NEW DEPARTMENT WORK"}
+      action={editing ? "保存修改" : "创建部门工作"}
+      pending={submitting}
+      error={error}
       onClose={onClose}
+      onSubmit={submit}
     >
-      <form className="modal-form" onSubmit={submit}>
-        <div className="form-grid">
-          <label className="field field-span-two">
-            <span>事项名称 *</span>
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="使用团队能够长期识别的正式名称"
-              required
-              autoFocus
-            />
-          </label>
-          <label className="field">
-            <span>所属部门</span>
-            <select
-              value={departmentId}
-              onChange={(event) => setDepartmentId(event.target.value)}
-              disabled={editing}
-              required={!editing && !primaryDepartmentId}
-            >
-              {editing ? null : (
-                <option value="">
-                  {primaryDepartmentId
-                    ? "跟随我的主部门"
-                    : "请选择所属部门"}
-                </option>
-              )}
-              {departmentOptions.map((department) => (
-                <option key={department.id} value={department.id}>
-                  {department.name}
-                  {department.id === primaryDepartmentId ? "（主部门）" : ""}
-                  {department.leader_id === context.user.id &&
-                  department.id !== primaryDepartmentId
-                    ? "（我负责）"
-                    : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>负责人</span>
-            <select
-              value={ownerId}
-              onChange={(event) => setOwnerId(event.target.value)}
-            >
-              <option value="">由我负责</option>
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.display_name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <fieldset className="field field-span-two visibility-options">
-            <span>可见性</span>
-            <div className="segmented-filter" aria-label="可见性">
-              {(
-                [
-                  ["department_only", "仅本部门可见"],
-                  ["public", "全员公开"],
-                ] as Array<[DepartmentWorkVisibility, string]>
-              ).map(([value, label]) => (
-                <button
-                  type="button"
-                  key={value}
-                  className={visibility === value ? "active" : ""}
-                  onClick={() => setVisibility(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-          <label className="field field-span-two">
-            <span>事项说明</span>
-            <textarea
-              rows={4}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="说明事项目标、范围和协作方式"
-            />
-          </label>
+      <div className="form-grid">
+        <label className="field field-span-two">
+          <span>事项名称 *</span>
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="例如，季度巡检与资产盘点"
+            required
+            autoFocus
+          />
+        </label>
+        <label className="field">
+          <span>所属部门{!editing && !primaryDepartmentId && " *"}</span>
+          <select
+            value={departmentId}
+            onChange={(event) => setDepartmentId(event.target.value)}
+            disabled={editing}
+            required={!editing && !primaryDepartmentId}
+          >
+            {editing ? null : (
+              <option value="">
+                {primaryDepartmentId
+                  ? "跟随我的主部门"
+                  : "请选择所属部门"}
+              </option>
+            )}
+            {departmentOptions.map((department) => (
+              <option key={department.id} value={department.id}>
+                {department.name}
+                {department.id === primaryDepartmentId ? "（主部门）" : ""}
+                {department.leader_id === context.user.id &&
+                department.id !== primaryDepartmentId
+                  ? "（我负责）"
+                  : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>负责人</span>
+          <select
+            value={ownerId}
+            onChange={(event) => setOwnerId(event.target.value)}
+          >
+            <option value="">由我负责</option>
+            {users.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.display_name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="field field-span-two">
+          <span>可见性</span>
+          <div className="entry-switch" role="radiogroup" aria-label="可见性">
+            {(
+              [
+                ["department_only", "仅本部门可见"],
+                ["public", "全员公开"],
+              ] as Array<[DepartmentWorkVisibility, string]>
+            ).map(([value, label]) => (
+              <label key={value}>
+                <input type="radio" name="visibility" checked={visibility === value} onChange={() => setVisibility(value)} />
+                {label}
+              </label>
+            ))}
+          </div>
         </div>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting
-              ? editing
-                ? "正在保存…"
-                : "正在创建…"
-              : editing
-                ? "保存修改"
-                : "创建部门工作"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+        <label className="field field-span-two">
+          <span>事项说明</span>
+          <textarea
+            rows={4}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            placeholder="说明事项目标、范围和协作方式"
+          />
+        </label>
+      </div>
+    </EntryDialog>
   );
 }

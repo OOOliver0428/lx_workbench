@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmation } from "./confirmation";
+
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiClientError } from "../api";
@@ -30,11 +32,12 @@ import type {
 import { AIConfigPanel } from "./ai-config-panel";
 import { AvatarImage } from "./avatar";
 import { Dice, Plus, Reload, Search } from "./icons";
-import { EmptyState, InlineNotice, Modal } from "./ui";
+import { ListLoading, EmptyState, InlineNotice, Modal } from "./ui";
 
 type AdminTab = "users" | "departments" | "tags" | "ai" | "audit";
 
 export function AdminView({ context }: { context: AuthContext }) {
+  const ask = useConfirmation();
   const permissions = context.permissions ?? [];
   const canManagePermissions = ["system_admin", "super_admin"].includes(
     context.user.role,
@@ -216,21 +219,18 @@ export function AdminView({ context }: { context: AuthContext }) {
   }
 
   async function removeDepartment(department: Department) {
-    if (
-      !window.confirm(
-        `确认删除部门“${department.name}”？删除为软删除，可在审计记录中追溯。`,
-      )
-    ) {
-      return;
-    }
-    const reason = window.prompt("请输入删除原因（可选）：");
-    if (reason === null) return;
+    const answer = await ask({
+      title: "删除部门？",
+      detail: `「${department.name}」会被标记为已删除，可在审计记录中追溯。`,
+      action: "删除部门", destructive: true, reason: "optional",
+    });
+    if (!answer) return;
     setError("");
     try {
       await api.departments.remove(
         department.id,
         department.revision,
-        reason.trim() || null,
+        answer.reason,
       );
       await loadDepartments();
     } catch (caught) {
@@ -450,10 +450,7 @@ export function AdminView({ context }: { context: AuthContext }) {
             </div>
           </section>
           {departmentsLoading ? (
-            <div className="list-loading">
-              <i />
-              <span>正在载入部门…</span>
-            </div>
+            <ListLoading label="正在载入部门" />
           ) : visibleDepartments.length ? (
             <section className="tag-admin-list department-admin-list">
               {visibleDepartments.map((department, index) => (
@@ -1554,6 +1551,7 @@ function TagEditModal({
   onClose: () => void;
   onUpdated: () => void;
 }) {
+  const ask = useConfirmation();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -1564,7 +1562,7 @@ function TagEditModal({
     if (
       tag.is_active &&
       !isActive &&
-      !window.confirm(`确认停用标签“${tag.name}”？已有项目关联会保留。`)
+      !(await ask({ title: "确认停用标签？", detail: `「${tag.name}」与已有项目的关联会保留。`, action: "停用标签", destructive: true }))
     ) {
       return;
     }
@@ -1801,6 +1799,7 @@ function DepartmentEditModal({
   onClose: () => void;
   onUpdated: () => Promise<void>;
 }) {
+  const ask = useConfirmation();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const leaderCandidates = candidates;
@@ -1812,9 +1811,11 @@ function DepartmentEditModal({
     if (
       department.is_active &&
       !isActive &&
-      !window.confirm(
-        `确认停用部门“${department.name}”？停用前需确保部门内没有成员和未归档的部门工作。`,
-      )
+      !(await ask({
+        title: "确认停用部门？",
+        detail: `请确认「${department.name}」内没有成员和未归档的部门工作。`,
+        action: "停用部门", destructive: true,
+      }))
     ) {
       return;
     }

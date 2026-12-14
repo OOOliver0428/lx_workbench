@@ -183,6 +183,7 @@ export function WorkspaceApp() {
       ) : null}
       {activeView === "tasks" ? (
         <TasksView
+          onOpenUpdates={() => setActiveView("changelog")}
           canEdit={permissions.includes("tasks.edit")}
           canCreate={permissions.includes("tasks.create")}
           currentUser={auth.user}
