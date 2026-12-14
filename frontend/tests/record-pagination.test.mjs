@@ -28,3 +28,17 @@ test("changing filters starts without a cursor or stale week restriction", () =>
   assert.equal(next.has("before_id"), false);
   assert.equal(next.has("current_week_only"), false);
 });
+
+test("unassigned records exclude stale source ids on every page", () => {
+  const filters = {
+    projectId: "previous-project", departmentWorkId: "previous-work",
+    unassignedOnly: true, currentWeekOnly: true,
+  };
+  for (const cursor of [undefined, { work_date: "2026-12-14", id: "cursor" }]) {
+    const params = recordListParams(filters, cursor);
+    assert.equal(params.has("project_id"), false);
+    assert.equal(params.has("department_work_id"), false);
+    assert.equal(params.get("unassigned_only"), "true");
+    assert.equal(params.get("current_week_only"), "true");
+  }
+});

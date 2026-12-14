@@ -12,7 +12,8 @@ import type { CSSProperties } from "react";
 import type { Task, TaskStatus, UserCandidate } from "../types";
 import { AvatarImage } from "./avatar";
 import { ChevronLeft } from "./icons";
-import { TaskDrawer, RegisterStatus } from "./task-register";
+import { DetailDrawer } from "./ui";
+import { RegisterStatus } from "./task-register";
 import { InlineNotice } from "./ui";
 
 export interface TaskGroup {
@@ -403,7 +404,7 @@ export function TaskGroupDetail({
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onBack();
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) onBack();
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
@@ -928,7 +929,7 @@ export function TaskDetailModal({
   );
   const primary = transitionActions.find((action) => action.primary);
   return (
-    <TaskDrawer onClose={onClose}>
+    <DetailDrawer title="任务详情" onClose={onClose}>
       <div className="modal-form task-detail-modal">
         <h2>{task.title}</h2>
         <div className="task-detail-statusbar">
@@ -1076,6 +1077,6 @@ export function TaskDetailModal({
           </footer>
         ) : null}
       </div>
-    </TaskDrawer>
+    </DetailDrawer>
   );
 }

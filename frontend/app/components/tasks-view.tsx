@@ -23,13 +23,18 @@ import { pinyinMatch } from "../pinyin";
 import { AvatarImage } from "./avatar";
 import { TaskRow } from "./task-register";
 import { Plus, Search } from "./icons";
-import { EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
+import { ConfirmDialog } from "./confirmation";
+import { ActiveFilters, ListLoading, EmptyState, InlineNotice, Modal, StatusBadge } from "./ui";
 import {
   TaskDetailModal,
   TaskGroupDetail,
   TaskGroupOverview,
   type TaskGroup,
 } from "./task-canvas";
+
+const taskStatuses: Record<string, string> = {
+  todo: "待开始", in_progress: "处理中", blocked: "阻塞", done: "已完成", cancelled: "已取消",
+};
 
 const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set([
   "done",
@@ -319,6 +324,20 @@ export function TasksView({
   const dueSectionLabel = timeScope === "today" ? "今日到期" : "本周到期";
   const dueEmptyHint = timeScope === "today" ? "今天没有到期任务" : "本周剩余时间没有到期任务";
 
+  const sourceName = sourceFilter.startsWith("project:")
+    ? projectNames.get(sourceFilter.slice(8))
+    : workNames.get(sourceFilter.slice(5));
+  const emptyTasks = !error && (
+    <EmptyState
+      filtered={filtered}
+      title={filtered ? "没有匹配的任务" : "暂无任务"}
+      description={filtered ? "试试其他关键词、来源或状态。" : canCreate ? "创建第一项任务，指定负责人和截止日期。" : "当前没有可查看的任务。"}
+      action={filtered ? { label: "清除筛选", onClick: clearFilters } : canCreate ? {
+        label: "新建任务", onClick: () => { setCreateParent(null); setCreateOpen(true); },
+      } : undefined}
+    />
+  );
+
   function collectDescendants(taskId: string) {
     const collected: Task[] = [];
     const queue: string[] = [taskId];
@@ -541,16 +560,21 @@ export function TasksView({
             onChange={(event) => setStatus(event.target.value)}
           >
             <option value="">未结束任务</option>
-            <option value="todo">待开始</option>
-            <option value="in_progress">处理中</option>
-            <option value="blocked">阻塞</option>
-            <option value="done">已完成</option>
-            <option value="cancelled">已取消</option>
+            {Object.entries(taskStatuses).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
           </select>
         </label>
         <button className="text-button" disabled={!filtered} onClick={clearFilters}>清除筛选</button>
       </div>
 
+      {!openGroup && !filtersOpen && (
+        <ActiveFilters reset={clearFilters} filters={[
+          { label: search.trim(), clear: () => setSearch("") },
+          { label: sourceFilter ? sourceName || "指定来源" : "", clear: () => setSourceFilter("") },
+          { label: taskStatuses[status] || "", clear: () => setStatus("") },
+        ]} />
+      )}
       {error && <InlineNotice tone="error">{error} <button className="text-button" onClick={() => void load()}>重试</button></InlineNotice>}
       {feedback && <div role="status" className="task-feedback"><IconCircleCheck size={18} />{feedback}</div>}
       {queryError ? (
@@ -558,7 +582,7 @@ export function TasksView({
           {queryError} <button className="text-button" onClick={() => setExtra(null)}>重试</button>
         </InlineNotice>
       ) : fetching ? (
-        <div className="list-loading" role="status">正在筛选任务…</div>
+        <ListLoading label="正在筛选任务" />
       ) : boardMode === "list" ? (
         <section className="task-register" aria-label="任务清单" aria-busy={loading}>
           <div className="register-head">
@@ -566,7 +590,7 @@ export function TasksView({
             <span>优先级</span><span>截止日期</span><span>状态</span>
           </div>
           {loading && !tasks.length ? (
-            <div className="list-loading">正在载入任务…</div>
+            <ListLoading label="正在载入任务" />
           ) : visibleTasks.length ? (
             <div className="register-results" key={[status, sourceFilter, timeScope].join("/")}>
               {timeBuckets ? (
@@ -582,13 +606,7 @@ export function TasksView({
                 </>
               ) : visibleTasks.map(renderRow)}
             </div>
-          ) : !error && (
-            <div className="register-empty">
-              <EmptyState title={filtered ? "没有匹配的任务" : "暂无任务"}
-                description={filtered ? "试试其他关键词或筛选条件。" : canCreate ? "点击新建任务开始安排工作。" : "当前没有可查看的任务。"} />
-              {filtered && <button className="secondary-button" onClick={clearFilters}>清除筛选</button>}
-            </div>
-          )}
+          ) : emptyTasks}
           <footer aria-live="polite">
             共 {visibleTasks.length} 项任务
             {(result?.rows ?? activeTasks).length >= 500 && " · 仅加载前 500 项，可按来源或状态缩小范围"}
@@ -596,10 +614,7 @@ export function TasksView({
         </section>
       ) : boardMode === "overview" ? (
         loading ? (
-          <div className="list-loading">
-            <i />
-            <span>正在载入任务…</span>
-          </div>
+          <ListLoading label="正在载入任务" />
         ) : openGroup ? (
           <TaskGroupDetail
             key={openGroup.key}
@@ -656,20 +671,12 @@ export function TasksView({
             />
           )
         ) : (
-          <div className="board-empty">
-            <EmptyState
-              title="当前没有任务"
-              description="调整筛选条件，或创建任务，让推进有明确的责任与结果。"
-            />
-          </div>
+          <div className="board-empty">{emptyTasks}</div>
         )
       ) : (
       <section className="task-board">
         {loading ? (
-          <div className="list-loading">
-            <i />
-            <span>正在载入任务…</span>
-          </div>
+          <ListLoading label="正在载入任务" />
         ) : visibleTasks.length ? (
           timeBuckets ? (
             <>
@@ -701,12 +708,7 @@ export function TasksView({
             visibleTasks.map(renderTaskCard)
           )
         ) : (
-          <div className="board-empty">
-            <EmptyState
-              title="当前没有任务"
-              description="调整筛选条件，或创建任务，让推进有明确的责任与结果。"
-            />
-          </div>
+          <div className="board-empty">{emptyTasks}</div>
         )}
       </section>
       )}
@@ -747,10 +749,7 @@ export function TasksView({
             setCreateParent(detailTask);
             setCreateOpen(true);
           }}
-          onDelete={() => {
-            setDetailTaskId(null);
-            setDeletingTask(detailTask);
-          }}
+          onDelete={() => setDeletingTask(detailTask)}
         />
       ) : null}
 
@@ -838,6 +837,7 @@ export function TasksView({
           descendantCount={collectDescendants(deletingTask.id).length}
           onClose={() => setDeletingTask(null)}
           onDeleted={async () => {
+            setDetailTaskId(null);
             setDeletingTask(null);
             await load();
             setFeedback("已删除任务");
@@ -1408,11 +1408,9 @@ function TaskDeleteModal({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submit(reason: string | null) {
     setSubmitting(true);
     setError("");
-    const reason = optional(new FormData(event.currentTarget).get("reason"));
     try {
       await api.tasks.remove(task.id, task.revision, reason);
       await onDeleted();
@@ -1424,33 +1422,19 @@ function TaskDeleteModal({
   }
 
   return (
-    <Modal title="删除任务" eyebrow="DELETE TASK" onClose={onClose}>
-      <form className="modal-form" onSubmit={submit}>
-        <InlineNotice tone="warning">
-          确认删除「{task.title}」？
-          {descendantCount > 0
-            ? `该任务包含 ${descendantCount} 个子任务，删除会级联删除整棵子树。`
-            : "删除后可在审计记录中追溯。"}
-        </InlineNotice>
-        <label className="field">
-          <span>删除原因（可选）</span>
-          <textarea
-            name="reason"
-            rows={3}
-            placeholder="补充删除原因，便于审计追溯"
-          />
-        </label>
-        {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-        <footer className="modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" disabled={submitting}>
-            {submitting ? "正在删除…" : "确认删除"}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+    <ConfirmDialog
+      title="删除任务？"
+      detail={`「${task.title}」\n${descendantCount > 0
+        ? `同时删除全部 ${descendantCount} 个子任务。删除后可在审计记录中追溯。`
+        : "删除后可在审计记录中追溯。"}`}
+      destructive
+      action={descendantCount > 0 ? "删除任务及子任务" : "删除任务"}
+      reason="optional"
+      error={error}
+      busy={submitting}
+      onCancel={onClose}
+      onConfirm={submit}
+    />
   );
 }
 

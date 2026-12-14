@@ -3,6 +3,7 @@ import "./workspace.css";
 import "./task-register.css";
 import loginArtwork from "./login-artwork.json";
 import "./entry.css";
+import "./interactions.css";
 
 export const metadata = {
   title: "协作工作台",

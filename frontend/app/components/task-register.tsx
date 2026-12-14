@@ -1,9 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   IconBan, IconCircleCheck, IconCircleDashed, IconCircleHalf2,
-  IconCircleX, IconDots, IconFlag, IconX,
+  IconCircleX, IconDots, IconFlag,
 } from "@tabler/icons-react";
 import type { Task, TaskStatus, UserCandidate } from "../types";
 import { AvatarImage } from "./avatar";
@@ -51,51 +50,5 @@ export function TaskRow({ task, owner, source, onOpen }: {
       <RegisterStatus status={task.status} />
       <IconDots className="register-more" size={18} aria-hidden="true" />
     </button>
-  );
-}
-
-export function TaskDrawer({ children, onClose }: { children: ReactNode; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const closing = useRef(false);
-
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
-
-  function dismiss() {
-    const element = dialog.current;
-    if (!element || closing.current) return;
-    if (!element.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      onClose();
-      return;
-    }
-    closing.current = true;
-    element.classList.add("leaving");
-    const exit = element.animate(
-      [{ transform: "translateX(0)" }, { transform: "translateX(100%)" }],
-      { duration: 150, easing: "ease-in", fill: "forwards" },
-    );
-    exit.onfinish = () => {
-      if (element.open) onClose();
-    };
-  }
-
-  return (
-    <dialog ref={dialog} className="task-drawer" aria-label="任务详情"
-      onCancel={(event) => { event.preventDefault(); dismiss(); }}
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left) dismiss();
-      }}
-    >
-      <header>
-        任务详情
-        <button type="button" className="icon-button" onClick={dismiss} aria-label="关闭任务详情">
-          <IconX size={19} stroke={1.6} />
-        </button>
-      </header>
-      {children}
-    </dialog>
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { ConfirmationContext, useConfirmation, useConfirmationHost } from "./confirmation";
+
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { api, ApiClientError } from "../api";
@@ -147,6 +149,7 @@ export function AppShell({
   logoutPending: boolean;
   children: ReactNode;
 }) {
+  const { ask, confirmation } = useConfirmationHost();
   const [aiOpen, setAiOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [changelogUnread, setChangelogUnread] = useState(false);
@@ -232,13 +235,18 @@ export function AppShell({
     return () => observer.disconnect();
   }, [activeView, sidebarCollapsed, visibleNavigation.length]);
 
-  function confirmLogout() {
-    if (window.confirm("确认退出当前账号吗？")) {
+  async function confirmLogout() {
+    if (await ask({
+      title: "退出当前账号？",
+      detail: `将退出「${context.user.display_name}」的工作台。未保存的内容将丢失。`,
+      action: "退出登录",
+    })) {
       onLogout();
     }
   }
 
   return (
+    <ConfirmationContext.Provider value={ask}>
     <div className={`app-frame${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="sidebar-head">
@@ -371,7 +379,9 @@ export function AppShell({
           onClose={() => setAiOpen(false)}
         />
       ) : null}
+      {confirmation}
     </div>
+    </ConfirmationContext.Provider>
   );
 }
 
@@ -395,6 +405,7 @@ function AIDrawer({
   canManageWeeklyReports: boolean;
   onClose: () => void;
 }) {
+  const ask = useConfirmation();
   const [status, setStatus] = useState<AIStatus | null>(null);
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<
@@ -503,7 +514,10 @@ function AIDrawer({
 
   async function clearConversation() {
     if (
-      !window.confirm("清空后将删除服务器上的对话记录，且不可恢复。是否继续？")
+      !(await ask({
+        title: "清空对话记录？", detail: "服务器上的对话记录也会被删除，清空后无法恢复。",
+        action: "清空记录", destructive: true,
+      }))
     ) {
       return;
     }
@@ -603,9 +617,9 @@ function AIDrawer({
     const isOverwrite = Boolean(weeklyReport.submitted_content);
     if (
       isOverwrite &&
-      !window.confirm(
-        "本周已有已提交周报，本次提交会覆盖 Leader 当前看到的版本。是否继续？",
-      )
+      !(await ask({
+        title: "更新已提交的周报？", detail: "本次提交会替换负责人当前看到的版本。", action: "更新周报",
+      }))
     ) {
       return;
     }

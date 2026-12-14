@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmation } from "./confirmation";
+
 import {
   memo,
   useCallback,
@@ -31,7 +33,7 @@ import type {
   UserCandidate,
 } from "../types";
 import { AvatarImage } from "./avatar";
-import { EmptyState, InlineNotice, Modal } from "./ui";
+import { DetailDrawer, EmptyState, InlineNotice, Modal } from "./ui";
 import {
   AlertTriangle,
   Check,
@@ -119,6 +121,7 @@ export function DashboardView({
   currentUser: User;
   onCreateProjectFromOpportunity: (draft: ProjectCreationDraft) => void;
 }) {
+  const ask = useConfirmation();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [selectedWeek, setSelectedWeek] = useState("");
   const [activePage, setActivePage] = useState<DashboardPage>("opp");
@@ -387,30 +390,21 @@ export function DashboardView({
             );
             setSelectedOpportunity(null);
           }}
-          onDelete={() => {
+          onDelete={async () => {
             const opportunity = selectedOpportunity;
+            const answer = await ask({
+              title: "删除商机？",
+              detail: `「${opportunity.name}」会被标记为已删除，可在审计中追溯。`,
+              action: "删除商机", destructive: true, reason: "optional",
+            });
+            if (!answer) return;
             setSelectedOpportunity(null);
-            void (async () => {
-              if (
-                !window.confirm(
-                  `确认删除商机「${opportunity.name}」？删除为软删除，可在审计中追溯。`,
-                )
-              ) {
-                return;
-              }
-              const reason = window.prompt("请输入删除原因（可选）：");
-              if (reason === null) return;
-              try {
-                await api.opportunities.remove(
-                  opportunity.id,
-                  opportunity.revision,
-                  reason.trim() || null,
-                );
-                await load();
-              } catch (caught) {
-                setError(errorMessage(caught, "商机删除失败"));
-              }
-            })();
+            try {
+              await api.opportunities.remove(opportunity.id, opportunity.revision, answer.reason);
+              await load();
+            } catch (caught) {
+              setError(errorMessage(caught, "商机删除失败"));
+            }
           }}
         />
       ) : null}
@@ -827,7 +821,9 @@ function OpportunityList({
             <div className="war-project-name">
               <i style={{ background: projectColor(opportunity.id) }} />
               <span>
-                <b>{opportunity.name}</b>
+                <button type="button" className="open-opportunity" aria-haspopup="dialog">
+                  <b>{opportunity.name}</b>
+                </button>
                 <small>
                   {opportunity.customer_name || opportunity.code} ·{" "}
                   {stageLabel(opportunity.business_stage)}
@@ -1141,7 +1137,7 @@ function GraphFullscreen({
 }) {
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) onClose();
     }
     window.addEventListener("keydown", handleKey);
     const previousOverflow = document.body.style.overflow;
@@ -2212,12 +2208,11 @@ function OpportunityDetailModal({
   onDelete: () => void;
 }) {
   return (
-    <Modal
-      title={opportunity.name}
-      eyebrow={`${opportunity.code} · ${ATTENTION[opportunity.attention_status].label}`}
-      onClose={onClose}
-      wide
-    >
+    <DetailDrawer title="商机详情" onClose={onClose} wide>
+      <div className="drawer-heading">
+        <small>{`${opportunity.code} · ${ATTENTION[opportunity.attention_status].label}`}</small>
+        <h2>{opportunity.name}</h2>
+      </div>
       <div className="war-project-detail">
         <section>
           <header>
@@ -2288,7 +2283,7 @@ function OpportunityDetailModal({
           ) : null}
         </footer>
       </div>
-    </Modal>
+    </DetailDrawer>
   );
 }
 
@@ -2300,12 +2295,11 @@ function ProjectDetailModal({
   onClose: () => void;
 }) {
   return (
-    <Modal
-      title={project.name}
-      eyebrow={`${project.type_label} · ${projectStatusLabel(project.lifecycle_status)}`}
-      onClose={onClose}
-      wide
-    >
+    <DetailDrawer title="项目详情" onClose={onClose} wide>
+      <div className="drawer-heading">
+        <small>{`${project.type_label} · ${projectStatusLabel(project.lifecycle_status)}`}</small>
+        <h2>{project.name}</h2>
+      </div>
       <div className="war-project-detail">
         <section>
           <header>
@@ -2347,7 +2341,7 @@ function ProjectDetailModal({
           </button>
         </footer>
       </div>
-    </Modal>
+    </DetailDrawer>
   );
 }
 

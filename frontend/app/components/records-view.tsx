@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmation } from "./confirmation";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiClientError } from "../api";
@@ -22,7 +24,7 @@ import { AvatarImage } from "./avatar";
 import { ArrowUpRight, Plus } from "./icons";
 import { TimeBlockPicker, formatMinute } from "./time-block-picker";
 import { EntryDialog, EntryMore } from "./entry-dialog";
-import { EmptyState, InlineNotice } from "./ui";
+import { ActiveFilters, ListLoading, EmptyState, InlineNotice } from "./ui";
 
 type RecordSourceType = "project" | "department_work" | "none";
 type QuickSourceType = RecordSourceType | "new_project" | "new_department_work";
@@ -36,6 +38,7 @@ export function RecordsView({
   canViewProjects: boolean;
   canViewTasks: boolean;
 }) {
+  const ask = useConfirmation();
   const [records, setRecords] = useState<WorkRecord[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [departmentWorks, setDepartmentWorks] = useState<DepartmentWork[]>([]);
@@ -243,18 +246,24 @@ export function RecordsView({
     return merged;
   }, [records, extraRecords]);
 
+  const hasFilters = Boolean(projectId || departmentWorkId || unassignedOnly || currentWeekOnly);
+  function clearFilters() {
+    setProjectId("");
+    setDepartmentWorkId("");
+    setUnassignedOnly(false);
+    setCurrentWeekOnly(false);
+  }
+
   async function deleteRecord(record: WorkRecord) {
-    if (!window.confirm(`确认删除 ${record.work_date} 的这条工作记录？`)) {
-      return;
-    }
-    let reason: string | null = null;
-    if (record.author_id !== currentUserId) {
-      reason = window.prompt("代删他人记录必须填写原因：")?.trim() || null;
-      if (!reason) {
-        setError("已取消删除：代删他人记录必须填写原因。");
-        return;
-      }
-    }
+    const answer = await ask({
+      title: "删除工作记录？",
+      detail: `${record.work_date} · ${record.author_display_name} · ${formatHours(record.minutes)}\n${record.content}`,
+      action: "删除记录",
+      destructive: true,
+      reason: record.author_id !== currentUserId ? "required" : undefined,
+    });
+    if (!answer) return;
+    const { reason } = answer;
     setDeletingRecordId(record.id);
     setError("");
     try {
@@ -287,13 +296,16 @@ export function RecordsView({
         ) : null}
       </header>
 
-      <section className="toolbar">
+      <section className="toolbar directory-tools record-tools" aria-label="工作记录筛选">
         <label className="select-filter select-wide">
           <span>关联项目</span>
           <select
             value={projectId}
-            disabled={unassignedOnly || Boolean(departmentWorkId)}
-            onChange={(event) => setProjectId(event.target.value)}
+            onChange={(event) => {
+              setProjectId(event.target.value);
+              setDepartmentWorkId("");
+              setUnassignedOnly(false);
+            }}
           >
             <option value="">全部项目</option>
             {projects.map((project) => (
@@ -308,8 +320,11 @@ export function RecordsView({
             <span>关联部门工作</span>
             <select
               value={departmentWorkId}
-              disabled={unassignedOnly || Boolean(projectId)}
-              onChange={(event) => setDepartmentWorkId(event.target.value)}
+              onChange={(event) => {
+                setDepartmentWorkId(event.target.value);
+                setProjectId("");
+                setUnassignedOnly(false);
+              }}
             >
               <option value="">全部部门工作</option>
               {departmentWorks.map((work) => (
@@ -324,7 +339,11 @@ export function RecordsView({
           <input
             type="checkbox"
             checked={unassignedOnly}
-            onChange={(event) => setUnassignedOnly(event.target.checked)}
+            onChange={(event) => {
+              setUnassignedOnly(event.target.checked);
+              setProjectId("");
+              setDepartmentWorkId("");
+            }}
           />
           <span />
           仅看待归集
@@ -338,12 +357,14 @@ export function RecordsView({
           <span />
           仅显示本周记录
         </label>
-        {!currentWeekOnly ? (
-          <div className="toolbar-meta">
-            <strong>滚动加载</strong>
-            <span>下滑查看更早记录</span>
-          </div>
-        ) : null}
+      </section>
+      <ActiveFilters reset={clearFilters} filters={[
+        { label: projectNames.get(projectId) || "", clear: () => setProjectId("") },
+        { label: departmentWorkNames.get(departmentWorkId) || "", clear: () => setDepartmentWorkId("") },
+        { label: unassignedOnly ? "待归集" : "", clear: () => setUnassignedOnly(false) },
+        { label: currentWeekOnly ? "本周" : "", clear: () => setCurrentWeekOnly(false) },
+      ]} />
+      <section className="record-summary" aria-label="工时统计">
         <div className="toolbar-meta">
           <strong>{stats ? formatHours(totalMinutes) : "—"}</strong>
           <span>累计工时</span>
@@ -354,14 +375,11 @@ export function RecordsView({
         </div>
       </section>
 
-      {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
+      {error && <InlineNotice tone="error">{error} <button className="text-button" onClick={() => void load()}>重新加载</button></InlineNotice>}
       {notice ? <InlineNotice tone="success">{notice}</InlineNotice> : null}
       <section className="record-timeline">
         {loading ? (
-          <div className="list-loading">
-            <i />
-            <span>正在载入记录…</span>
-          </div>
+          <ListLoading label="正在载入记录" stacked />
         ) : visibleRecords.length ? (
           <>
             {groupByDate(visibleRecords).map(([date, dateRecords]) => (
@@ -503,10 +521,13 @@ export function RecordsView({
                 )}
               </div>
           </>
-        ) : (
+        ) : !error && (
           <EmptyState
-            title="还没有工作记录"
-            description="记录今天完成的工作，并尽量关联到正确的项目或部门工作。"
+            filtered={hasFilters}
+            title={hasFilters ? "没有匹配的工作记录" : "还没有工作记录"}
+            description={hasFilters ? "清除筛选后查看其他日期和来源的记录。" : canManage ? "记下今天的进展和投入时间。" : "当前没有可查看的工作记录。"}
+            action={hasFilters ? { label: "清除筛选", onClick: clearFilters } :
+              canManage ? { label: "记录工作", onClick: () => setQuickCreateOpen(true) } : undefined}
           />
         )}
       </section>
