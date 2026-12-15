@@ -89,3 +89,42 @@ test("system mode is resolved in JS, not by a CSS media-query fork", async () =>
   assert.match(workspaceApp, /removeEventListener\("change", followSystemTheme\)/);
   assert.doesNotMatch(profileSettings, /addEventListener\("change"/);
 });
+
+function luminance(hex) {
+  const [r, g, b] = hex.match(/[\da-f]{2}/gi).map((pair) => {
+    const channel = Number.parseInt(pair, 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+test("the profile keeps its own background and light text stays readable on accent fills", async () => {
+  const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  const workspace = await readFile(new URL("../app/workspace.css", import.meta.url), "utf8");
+  assert.match(extractBlock(css, ".profile-identity-card {").body, /background:\s*var\(--identity-gradient\)/);
+  assert.doesNotMatch(workspace, /\.profile-identity-card[^{}]*\{[^{}]*background(?:-color)?:/);
+
+  for (const theme of [":root {", '[data-theme="dark"] {']) {
+    const { body } = extractBlock(css, theme);
+    const colors = (name) => {
+      const value = body.match(new RegExp("--" + name + ":\\s*([^;]+);"))?.[1];
+      const stops = value?.match(/#[\da-f]{6}\b/gi);
+      assert.ok(stops?.length, theme + " missing colors for " + name);
+      return stops;
+    };
+    const fills = [
+      "identity-gradient", "accent-gradient", "accent-gradient-hover", "ai-gradient",
+      "action", "success-fill", "danger-fill", "tooltip-bg",
+      ...Array.from({ length: 7 }, (_, i) => "group-" + (i + 1)),
+    ];
+    for (const fill of fills) {
+      const labels = fill === "identity-gradient" ? ["on-accent", "on-accent-soft"] : ["on-accent"];
+      for (const label of labels) {
+        for (const stop of colors(fill)) {
+          const ratio = (luminance(colors(label)[0]) + 0.05) / (luminance(stop) + 0.05);
+          assert.ok(ratio >= 4.5, [theme, label, "on", fill, stop, ratio.toFixed(2)].join(" "));
+        }
+      }
+    }
+  }
+});

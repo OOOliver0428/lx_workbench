@@ -6,7 +6,6 @@
   --ease-out: cubic-bezier(.2,.78,.22,1);
   --glass: color-mix(in srgb, var(--surface) 82%, transparent);
   --rim: color-mix(in srgb, var(--control-knob) 56%, transparent);
-  --action: #145be0;
   font-variant-numeric: tabular-nums;
 }
 :root:not([data-theme="dark"]) :is(.app-frame, .login-page, .password-page) {
@@ -36,7 +35,7 @@
 }
 :is(.app-frame, .login-page) :is(.primary-button, .small-primary, .war-primary-button) {
   background: var(--action);
-  color: white;
+  color: var(--on-accent);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
   border-radius: 7px;
 }
@@ -137,6 +136,7 @@
   margin: 0;
 }
 .workspace-main :is(.view-header, .report-section-heading, .profile-identity-card) .eyebrow { display: none; }
+.workspace-main .identity-action-button:focus-visible { outline-color: var(--on-accent); }
 .workspace-main .view-header > div > p:last-child { margin-top: 7px; font-size: 13px; }
 .workspace-main :is(.toolbar, .war-room-topbar) {
   border: 0;
@@ -162,7 +162,7 @@
 .workspace-main .search-box input:focus-visible { outline: none; }
 .workspace-main :is(.search-box input, .select-filter select, .date-cell, .owner-cell, .war-project-row, .report-status-line) { font-size: 14px; }
 .workspace-main :is(.select-filter > span, .toolbar-meta span, .status-badge, .tag, .segmented-filter button) { font-size: 12px; }
-.workspace-main :is(.data-surface,.report-section,.record-card,.war-panel,.user-card,.task-card,.profile-identity-card) {
+.workspace-main :is(.data-surface,.report-section,.record-card,.war-panel,.user-card,.task-card) {
   background: var(--surface);
   border-color: var(--line);
   border-radius: var(--panel-radius);

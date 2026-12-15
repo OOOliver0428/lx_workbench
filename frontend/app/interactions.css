@@ -68,7 +68,7 @@ body:has(.decision-panel[open], dialog.modal-panel[open]) { overflow: hidden; }
   backdrop-filter: blur(18px);
 }
 .decision-panel .primary-button { gap: 6px; }
-.app-frame .decision-panel.destructive .primary-button { background: #bf332c; }
+.app-frame .decision-panel.destructive .primary-button { background: var(--danger-fill); }
 .app-frame .decision-panel.destructive .primary-button:hover:not(:disabled) {
   background: #a92220;
   box-shadow: 0 2px 8px #8a17172b;

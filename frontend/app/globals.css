@@ -35,9 +35,12 @@
   --accent-border: #8fc0ff;
   --accent-bright: #2788ff;
   --accent-deep: #12579e;
-  --accent-gradient: linear-gradient(135deg, #2788ff, #1269ed);
-  --accent-gradient-hover: linear-gradient(135deg, #3b93ff, #1f74f0);
-  --identity-gradient: linear-gradient(135deg, #12579e, #1677ff);
+  --accent-gradient: linear-gradient(135deg, #1b67dc, #104ebe);
+  --accent-gradient-hover: linear-gradient(135deg, #145be0, #0b4dca);
+  --identity-gradient: linear-gradient(120deg, #123569, #16488a);
+  --action: #145be0;
+  --success-fill: #11744e;
+  --danger-fill: #bf332c;
   --on-accent: #ffffff;
   --on-accent-soft: #b8d5f0;
   /* Status colors */
@@ -55,7 +58,7 @@
   --purple: #6b5cff;
   --purple-pale: #f0edff;
   --cyan: #16c6d5;
-  --ai-gradient: linear-gradient(135deg, #6b5cff, #16c6d5);
+  --ai-gradient: linear-gradient(135deg, #6255cb, #0c7190);
   --ai-gradient-x: linear-gradient(90deg, #6b5cff, #16c6d5);
   --success: #16b987;
   --success-pale: #e9fbf4;
@@ -110,13 +113,13 @@
   --project-5: #e94f9b;
   --project-6: #16a5d9;
   --project-7: #13a8a8;
-  --group-1: #1677ff;
-  --group-2: #6b5cff;
-  --group-3: #16b987;
-  --group-4: #e98a32;
-  --group-5: #e94f9b;
-  --group-6: #16a5d9;
-  --group-7: #13a8a8;
+  --group-1: #1661c9;
+  --group-2: #6650cd;
+  --group-3: #10744f;
+  --group-4: #a54f10;
+  --group-5: #b63375;
+  --group-6: #086e9f;
+  --group-7: #087474;
 }
 
 * {
@@ -161,8 +164,8 @@ a {
 }
 
 ::selection {
-  background: var(--on-accent-soft);
-  color: var(--forest-deep);
+  background: var(--action);
+  color: var(--on-accent);
 }
 
 :focus-visible {
@@ -1071,11 +1074,8 @@ a {
 /* Personal settings */
 .profile-identity-card {
   align-items: center;
-  background:
-    radial-gradient(circle at 90% 15%, rgba(50, 213, 228, 0.22), transparent 34%),
-    var(--identity-gradient);
-  border-radius: 18px;
-  box-shadow: 0 18px 40px rgba(18, 87, 158, 0.22);
+  background: var(--identity-gradient);
+  border-radius: var(--panel-radius, 10px);
   color: var(--on-accent);
   display: grid;
   gap: 18px;
@@ -1106,7 +1106,7 @@ a {
 
 .profile-identity-card p {
   color: var(--on-accent-soft);
-  font-size: 10px;
+  font-size: 12px;
   margin: 0;
 }
 
@@ -1121,7 +1121,7 @@ a {
   background: rgba(255, 255, 255, 0.1);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
   justify-self: end;
   padding: 7px 10px;
@@ -1138,12 +1138,6 @@ a {
 
 .identity-action-button:hover {
   background: rgba(255, 255, 255, 0.24);
-}
-
-.profile-avatar-hint {
-  color: var(--on-accent-soft);
-  font-size: 10px;
-  margin: 0;
 }
 
 .profile-settings-grid {
@@ -3217,8 +3211,8 @@ a {
 }
 
 .audit-pagination-pages button.active {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--action);
+  border-color: var(--action);
   color: var(--on-accent);
 }
 
@@ -3628,7 +3622,7 @@ a {
 }
 
 .ai-chat-user .ai-chat-bubble > span {
-  color: var(--on-accent-soft);
+  color: inherit;
 }
 
 .ai-chat-bubble p {
@@ -4009,7 +4003,7 @@ a {
 
 .connection-check {
   align-items: center;
-  background: var(--success);
+  background: var(--success-fill);
   border-radius: 999px;
   color: var(--on-accent);
   display: flex;
@@ -6115,7 +6109,7 @@ a {
 }
 
 .war-submit-matrix > div > i.submitted {
-  background: var(--success);
+  background: var(--success-fill);
   color: var(--on-accent);
 }
 
@@ -6428,9 +6422,12 @@ a {
   --accent-border: #35618c;
   --accent-bright: #5aa3ff;
   --accent-deep: #4a92e8;
-  --accent-gradient: linear-gradient(135deg, #2e7fe9, #1d68c9);
-  --accent-gradient-hover: linear-gradient(135deg, #4090f5, #2a75d8);
-  --identity-gradient: linear-gradient(135deg, #17436f, #2063ab);
+  --accent-gradient: linear-gradient(135deg, #1b67dc, #104ebe);
+  --accent-gradient-hover: linear-gradient(135deg, #145be0, #0b4dca);
+  --identity-gradient: linear-gradient(120deg, #102b4d, #174579);
+  --action: #145be0;
+  --success-fill: #11744e;
+  --danger-fill: #bf332c;
   --on-accent: #ffffff;
   --on-accent-soft: #b8d5f0;
   /* Status colors */
@@ -6448,7 +6445,7 @@ a {
   --purple: #8d84ff;
   --purple-pale: #262050;
   --cyan: #38d3e1;
-  --ai-gradient: linear-gradient(135deg, #7a6df2, #14aec0);
+  --ai-gradient: linear-gradient(135deg, #6255cb, #0c7190);
   --ai-gradient-x: linear-gradient(90deg, #7a6df2, #14aec0);
   --success: #34d1a2;
   --success-pale: #13352a;
@@ -6503,13 +6500,13 @@ a {
   --project-5: #ef6fae;
   --project-6: #3fbce8;
   --project-7: #2ec4c4;
-  --group-1: #4a9bff;
-  --group-2: #8d84ff;
-  --group-3: #34d1a2;
-  --group-4: #f0a655;
-  --group-5: #ef6fae;
-  --group-6: #3fbce8;
-  --group-7: #2ec4c4;
+  --group-1: #2470ce;
+  --group-2: #6956d9;
+  --group-3: #127950;
+  --group-4: #b05812;
+  --group-5: #bd3479;
+  --group-6: #08749f;
+  --group-7: #087977;
 }
 
 [data-theme="dark"] body,
@@ -8457,14 +8454,14 @@ a {
 }
 
 .secondary-button.account-danger-button {
-  background: var(--red-strong);
-  border-color: var(--red-strong);
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
   color: var(--on-accent);
 }
 
 .secondary-button.account-danger-button:hover:not(:disabled) {
-  background: var(--red-strong);
-  border-color: var(--red-strong);
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
 }
 
 .secondary-button.account-danger-button:focus-visible {
@@ -8678,8 +8675,8 @@ a {
 }
 
 .phone-binding-steps li.is-active > span {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--action);
+  border-color: var(--action);
   color: var(--on-accent);
 }
 
